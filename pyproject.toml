@@ -28,6 +28,7 @@ version = { attr = "hongrecon.__version__" }
 
 [tool.setuptools.packages.find]
 include = ["hongrecon*"]
+namespaces = false          # hongrecon/data is plain data, not a package
 
 [tool.setuptools.package-data]
 hongrecon = ["data/*.json"]

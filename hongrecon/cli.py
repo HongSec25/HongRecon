@@ -339,6 +339,9 @@ def main(argv=None) -> int:
         return _fail("Python 3.9+ required.")
     os.umask(0o077)          # results contain sensitive data: owner-only
     argv = sys.argv[1:] if argv is None else list(argv)
+    if "--version" in argv:              # must work even if the config cannot be loaded
+        print(f"HongRecon {__version__}")
+        return 0
 
     # stage 1: find config layers (plugin options depend on them)
     pre, _ = build_pre_parser().parse_known_args(argv)
