@@ -121,6 +121,20 @@ def test_interrupted_command_is_reported_as_partial(tmp_path):
     assert json.loads((t.reportdir / "summary.json").read_text(encoding="utf-8"))["complete"] is False
 
 
+def test_findings_are_ranked_by_severity(tmp_path):
+    t = make_target(tmp_path)
+    t.severities = {"Anonymous FTP login allowed": "high", "robots.txt Disallow entry": "info"}
+    t.add_finding("tcp_80_curl-robots", "robots.txt Disallow entry", "Disallow: /secret")
+    t.add_finding("tcp_21_nmap-ftp", "Anonymous FTP login allowed", "Anonymous FTP login allowed")
+    write_reports(t)
+    md = (t.reportdir / "summary.md").read_text(encoding="utf-8")
+    assert "[HIGH] Anonymous FTP login allowed" in md
+    assert md.index("Anonymous FTP login allowed") < md.index("robots.txt Disallow entry")
+    data = json.loads((t.reportdir / "summary.json").read_text(encoding="utf-8"))
+    assert [f["severity"] for f in data["findings"]] == ["high", "info"]
+    assert ">high<" in (t.reportdir / "index.html").read_text(encoding="utf-8")
+
+
 def test_complete_run_has_no_partial_banner(tmp_path):
     t = make_target(tmp_path)
     write_reports(t)

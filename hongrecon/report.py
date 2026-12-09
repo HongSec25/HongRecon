@@ -39,6 +39,16 @@ def _stats(t):
     return counts, unfinished
 
 
+_SEV_ORDER = {"high": 0, "medium": 1, "info": 2}
+_SEV_PILL = {"high": "bad", "medium": "warn", "info": "mut"}
+
+
+def _ranked(t) -> list:
+    """Findings as (severity, source, description, text), most serious first."""
+    rows = [(t.severities.get(d, "info"), s, d, x) for s, d, x in t.findings]
+    return sorted(rows, key=lambda r: _SEV_ORDER.get(r[0], 2))
+
+
 def _load_previous(t):
     path = t.reportdir / "summary.json"
     try:
@@ -91,7 +101,8 @@ def write_reports(t, cherrytree: bool = False) -> None:
         lines += ["", "## Virtual hosts (sent as Host header)", ""] + [f"- {_md(v)}" for v in sorted(t.vhosts)]
 
     lines += ["", "## Findings (pattern matches - verify manually)", ""]
-    lines += [f"- **{_md(d)}** (`{_md(src)}`): `{_md(txt)}`" for src, d, txt in t.findings] or ["- none"]
+    lines += [f"- **{'[' + sev.upper() + '] ' if sev != 'info' else ''}{_md(d)}** (`{_md(src)}`): `{_md(txt)}`"
+              for sev, src, d, txt in _ranked(t)] or ["- none"]
 
     if changes:
         lines += ["", "## Changes since previous run", ""]
@@ -135,7 +146,8 @@ def write_reports(t, cherrytree: bool = False) -> None:
         fsutil.write_text(t.reportdir / "summary.prev.json", json.dumps(prev, indent=2))
     data = {
         "target": t.address, "generated": now, "services": svcs, "vhosts": sorted(t.vhosts),
-        "findings": [{"source": s, "description": d, "text": x} for s, d, x in t.findings],
+        "findings": [{"severity": sev, "source": s, "description": d, "text": x}
+                     for sev, s, d, x in _ranked(t)],
         "commands": [{"name": r.name, "status": r.status, "rc": r.rc, "seconds": round(r.secs, 1)}
                      for r in t.results],
         "complete": not unfinished,
@@ -228,12 +240,13 @@ def _html_target(t, svcs, now, changes) -> str:
     if t.vhosts:
         out.append("<h2>Virtual hosts</h2><ul>" + "".join(f"<li>{_e(v)}</li>" for v in sorted(t.vhosts)) + "</ul>")
 
-    frows = "".join(f"<tr><td>{_e(d)}</td><td><code>{_e(x)}</code></td><td>{_e(s)}</td></tr>"
-                    for s, d, x in t.findings)
+    frows = "".join(f"<tr><td><span class=\"pill {_SEV_PILL.get(sev, 'mut')}\">{_e(sev)}</span></td>"
+                    f"<td>{_e(d)}</td><td><code>{_e(x)}</code></td><td>{_e(s)}</td></tr>"
+                    for sev, s, d, x in _ranked(t))
     out.append("<h2 id=\"findings\">Findings</h2><p class=\"mut\">Pattern matches only; verify manually.</p>"
                "<input data-filter=\"#fnd\" placeholder=\"filter...\">"
-               "<table id=\"fnd\"><thead><tr><th>Finding</th><th>Line</th><th>Source</th></tr></thead>"
-               f"<tbody>{frows or '<tr><td colspan=3>none</td></tr>'}</tbody></table>")
+               "<table id=\"fnd\"><thead><tr><th>Severity</th><th>Finding</th><th>Line</th><th>Source</th></tr></thead>"
+               f"<tbody>{frows or '<tr><td colspan=4>none</td></tr>'}</tbody></table>")
 
     if changes:
         items = ([f"<li class=\"ok\">new service {p}/{pr} ({_e(n)})</li>" for pr, p, n in changes["new_services"]]

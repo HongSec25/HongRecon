@@ -52,7 +52,15 @@ python3 -m hongrecon --verify results/10.10.10.5
 python3 -m hongrecon 127.0.0.1 --force-services tcp/80/http --only whatweb --dry-run
 ```
 
-While a scan runs: **Ctrl+\\** (or `kill -USR1 <pid>`) prints a status table, **Ctrl+C** stops cleanly.
+While a scan runs, a status line at the bottom shows a spinner, elapsed time, the tools still running and
+the live service/finding counts. **Ctrl+\\** (or `kill -USR1 <pid>`) prints a status table, **Ctrl+C**
+stops cleanly and still writes the reports. Commands stay out of the feed unless you pass `-v`
+(they are always in `commands.log` and the report). When stdout is a pipe the classic one-line-per-event
+format is used. `NO_COLOR=1` disables colour.
+
+When the scan ends, the summary lists the open services and a **sensitive findings** table ranked
+`HIGH` / `MED` / `INFO`. Severity is set per pattern (`"severity": "high|medium|info"`) in the config, so you
+can rank your own patterns too.
 
 ## Output
 

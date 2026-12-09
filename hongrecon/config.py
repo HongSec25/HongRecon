@@ -65,6 +65,7 @@ class ConfigError(Exception):
 class Pattern:
     description: str
     regex: "re.Pattern"
+    severity: str = "info"     # high | medium | info - ranks the end-of-scan summary
 
 
 @dataclass(frozen=True)
@@ -312,14 +313,19 @@ def load(path, allow_shell: bool = False, extra_files=()) -> Config:
     for tag, i, p in raw_pats:
         where = f"{tag}.patterns[{i}]"
         if not (isinstance(p, dict) and isinstance(p.get("description"), str)
-                and isinstance(p.get("regex"), str) and set(p) <= {"description", "regex"}):
-            errors.append(f"{where}: needs string 'description' and 'regex' only")
+                and isinstance(p.get("regex"), str)
+                and set(p) <= {"description", "regex", "severity"}):
+            errors.append(f"{where}: needs string 'description' and 'regex' (optional 'severity')")
+            continue
+        severity = p.get("severity", "info")
+        if severity not in ("high", "medium", "info"):
+            errors.append(f"{where}: severity must be high, medium or info")
             continue
         if len(p["regex"]) > 300:
             errors.append(f"{where}: regex longer than 300 chars")
             continue
         try:
-            patterns.append(Pattern(p["description"], re.compile(p["regex"])))
+            patterns.append(Pattern(p["description"], re.compile(p["regex"]), severity))
         except re.error as exc:
             errors.append(f"{where}: bad regex ({exc})")
 

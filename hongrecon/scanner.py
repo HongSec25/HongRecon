@@ -21,9 +21,19 @@ from .report import write_index, write_reports
 from .runner import Runner
 from .targets import HOST_RE
 from .topports import compress, top_tcp_ports
-from .ui import log, sanitize, table
+from .ui import ARROW, SEP, log, rule, sanitize, table, term_width
 
 MAX_AUTO_VHOSTS = 6
+_SEV_ORDER = {"high": 0, "medium": 1, "info": 2}
+_SEV_LABEL = {"high": "HIGH", "medium": "MED", "info": "INFO"}
+_SEV_STYLE = {"high": "high", "medium": "med", "info": "low"}
+_SRC_RE = re.compile(r"^(tcp|udp)_(\d+)_(.+)$")
+
+
+def finding_where(source: str) -> str:
+    """'tcp_8080_whatweb' -> '8080/tcp whatweb'."""
+    m = _SRC_RE.match(source)
+    return f"{m.group(2)}/{m.group(1)} {m.group(3)}" if m else source
 
 # nmap flags that would break our own output handling / scan layout
 _DENIED_NMAP = ("-oA", "-oN", "-oX", "-oG", "-oS", "-iL", "-iR", "--resume", "--datadir",
@@ -198,11 +208,29 @@ class Recon:
     async def heartbeat(self) -> None:
         while True:
             await asyncio.sleep(self.opts.heartbeat)
-            if self.runner.running:
+            if self.runner.running and not log.live:      # on a terminal the status line does this
                 now = time.monotonic()
                 items = ", ".join(f"{a}:{n} ({int(now - s)}s)"
                                   for a, n, s in self.runner.running.values())
                 log("info", "heartbeat", f"{len(self.runner.running)} running: {items}")
+
+    async def live(self) -> None:
+        """Pinned status line: spinner, elapsed time, counters and the longest-running tools."""
+        while True:
+            now = time.monotonic()
+            running = sorted(self.runner.running.values(), key=lambda r: r[2])
+            elapsed = int(now - getattr(self, "_t0", now))
+            parts = [f"{elapsed // 60:02d}:{elapsed % 60:02d}",
+                     f"{len(running)} running",
+                     f"{sum(len(t.services) for t in self.targets)} services",
+                     f"{sum(len(t.findings) for t in self.targets)} findings"]
+            text = f" {SEP} ".join(parts)
+            if running:
+                names = "  ".join(f"{n} {int(now - s)}s" for _a, n, s in running[:3])
+                more = f"  +{len(running) - 3}" if len(running) > 3 else ""
+                text += f"  {ARROW} {names}{more}"
+            log.status(text)
+            await asyncio.sleep(0.1)
 
     def print_status(self) -> None:
         """Ctrl+\\ (SIGQUIT) or `kill -USR1 <pid>`: show a status table without stopping anything."""
@@ -224,7 +252,8 @@ class Recon:
                 if p.regex.search(line):
                     text = sanitize(line, 300)
                     if t.add_finding(source, p.description, text):
-                        log("find", t.address, f"{p.description} ({source}): {text}")
+                        tag = {"high": "HIGH ", "medium": "MED  "}.get(p.severity, "")
+                        log("find", t.address, f"{tag}{p.description} ({finding_where(source)}): {text}")
                     if key is not None:
                         self.on_finding(t, p.description, key)
         return check
@@ -523,6 +552,9 @@ class Recon:
     async def run(self, targets: list, base) -> int:
         self.targets = targets
         self._t0 = time.monotonic()
+        severities = {p.description: p.severity for p in self.cfg.patterns}
+        for t in targets:
+            t.severities = severities
         loop = asyncio.get_running_loop()
         main = asyncio.current_task()
         for sig in (signal.SIGINT, signal.SIGTERM):
@@ -530,6 +562,7 @@ class Recon:
         for sig in (signal.SIGQUIT, signal.SIGUSR1):
             loop.add_signal_handler(sig, self.print_status)
         hb = asyncio.create_task(self.heartbeat())
+        lv = asyncio.create_task(self.live()) if log.live and not self.opts.dry_run else None
         tsem = asyncio.Semaphore(self.opts.max_targets)
         target_limit = self.opts.target_timeout * 60 if self.opts.target_timeout else None
         global_limit = self.opts.global_timeout * 60 if self.opts.global_timeout else None
@@ -556,6 +589,9 @@ class Recon:
             rc = 130
         finally:
             hb.cancel()
+            if lv:
+                lv.cancel()
+            log.status("")
             self.runner.kill_all()
             for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGQUIT, signal.SIGUSR1):
                 loop.remove_signal_handler(sig)
@@ -570,31 +606,70 @@ class Recon:
 
     def print_summary(self, targets: list) -> None:
         elapsed = int(time.monotonic() - getattr(self, "_t0", time.monotonic()))
+        width = min(term_width(), 110)
+        sev_of = {p.description: p.severity for p in self.cfg.patterns}
+        partial = False
         log.raw("")
-        log.raw(f"== HongRecon summary - {elapsed // 60}m{elapsed % 60:02d}s ==", "info")
-        rows, partial = [], False
+        log.raw(rule(f"HongRecon summary {SEP} {elapsed // 60}m{elapsed % 60:02d}s", min(width, 78)), "title")
+
         for t in targets:
             c = Counter(r.status for r in t.results)
             bad = c["failed"] + c["timeout"] + c["truncated"] + c["interrupted"]
             partial = partial or bool(c["interrupted"] or c["timeout"])
-            cmds = f"{c['ok']} ok" + (f", {bad} not completed" if bad else "")
-            rows.append([t.address, len(t.services), len(t.findings), cmds])
-        for line in table(["Target", "Services", "Findings", "Commands"], rows):
-            log.raw(line)
-        for t in targets:
             svcs = sorted(t.services, key=lambda x: (x["proto"], x["port"]))
+            by_sev = Counter(sev_of.get(d, "info") for _s, d, _x in t.findings)
+
             log.raw("")
-            log.raw(f"{t.address}: " + ("" if svcs else "no open ports found"), "ok")
-            for s in svcs[:25]:
-                pv = f"{s['product']} {s['version']}".strip()
-                log.raw(f"  {s['port']}/{s['proto']:<4} {s['service']:<12} {pv}".rstrip())
-            if len(svcs) > 25:
-                log.raw(f"  ... and {len(svcs) - 25} more (see the report)")
-            log.raw(f"  report: {t.reportdir / 'index.html'}")
+            log.raw(t.address, "bold")
+            log.raw(f"  {len(svcs)} open service(s) {SEP} {len(t.findings)} finding(s) {SEP} "
+                    f"{c['ok']} command(s) ok" + (f", {bad} not completed" if bad else ""), "dim")
+
+            if svcs:
+                log.raw("")
+                rows = [[f"{s['port']}/{s['proto']}", s["service"],
+                         f"{s['product']} {s['version']}".strip()] for s in svcs[:25]]
+                for line in table(["PORT", "SERVICE", "VERSION"], rows):
+                    log.raw("  " + line)
+                if len(svcs) > 25:
+                    log.raw(f"  ... and {len(svcs) - 25} more (see the report)", "dim")
+            else:
+                log.raw("  no open ports found", "warn")
+
+            if t.vhosts:
+                log.raw("")
+                log.raw("  virtual hosts: " + ", ".join(sorted(t.vhosts)[:6]), "dim")
+
+            # ---- sensitive findings, most serious first -----------------------
+            if t.findings:
+                important = [f for f in t.findings if sev_of.get(f[1], "info") != "info"]
+                shown = important if not log.verbose else list(t.findings)
+                shown.sort(key=lambda f: _SEV_ORDER.get(sev_of.get(f[1], "info"), 2))
+                log.raw("")
+                head = (f"  SENSITIVE FINDINGS  {by_sev['high']} high {SEP} {by_sev['medium']} medium "
+                        f"{SEP} {by_sev['info']} info")
+                log.raw(head, "high" if by_sev["high"] else ("med" if by_sev["medium"] else "dim"))
+                if not important:
+                    log.raw("  nothing high or medium; informational items are in the report", "dim")
+                dw = min(40, max((len(d) for _s, d, _x in shown), default=0))
+                for s, d, x in shown[:20]:
+                    sev = sev_of.get(d, "info")
+                    where = finding_where(s)
+                    prefix = f"  {_SEV_LABEL[sev]:<5} {d[:dw]:<{dw}}  {where:<24} "
+                    room = max(10, width - len(prefix))
+                    evidence = x if len(x) <= room else x[: room - 1].rstrip() + "…"
+                    log.raw(prefix + evidence, _SEV_STYLE[sev])
+                if len(shown) > 20:
+                    log.raw(f"  ... and {len(shown) - 20} more (see the report)", "dim")
+                elif important and by_sev["info"] and not log.verbose:
+                    log.raw(f"  + {by_sev['info']} informational item(s) in the report (-v shows them here)", "dim")
+            log.raw("")
+            log.raw(f"  report  {t.reportdir / 'index.html'}", "dim")
+
         if partial:
             log.raw("")
-            log.raw("Some commands were interrupted or timed out: results are partial. "
+            log.raw("! Some commands were interrupted or timed out, so results are partial. "
                     "Re-run with --resume to skip the ones that finished.", "warn")
         if self.runner.missing:
             log.raw("")
-            log.raw("Missing tools (plugins skipped): " + ", ".join(sorted(self.runner.missing)), "warn")
+            log.raw("! Missing tools (plugins skipped): " + ", ".join(sorted(self.runner.missing)), "warn")
+        log.raw("")

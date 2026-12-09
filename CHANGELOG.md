@@ -2,9 +2,13 @@
 
 ## Unreleased
 
-- CLI: long commands are shortened on screen (full text stays in the log and report), dimmed
-  timestamps, `NO_COLOR` is honoured, and the end-of-run summary is an aligned table with
-  duration and per-service lines.
+- CLI redesign: boxed banner, compact event feed (time, icon, target, message), a pinned live
+  status line with spinner / elapsed time / running tools, commands hidden unless `-v`,
+  `NO_COLOR` honoured, classic one-line format when piped.
+- End-of-scan summary: services table plus a SENSITIVE FINDINGS table ranked high / medium / info.
+- Patterns take an optional `severity` (high, medium, info); every shipped pattern has one. New
+  patterns: sensitive files (.git, .env, backups), private keys, credential-like strings,
+  phpinfo, admin/login panels. Reports rank and label findings by severity.
 - Interrupted commands (Ctrl+C, target timeout) are now recorded as `interrupted` instead of
   vanishing from the report; reports show a "partial results" banner.
 - HTML report: stat cards, section navigation, status badges, per-target complete/partial state.

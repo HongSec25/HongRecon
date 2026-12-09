@@ -36,6 +36,7 @@ class Target:
         self.tasks = set()
         self.services = []
         self.findings = []        # (source, description, line)
+        self.severities = {}      # finding description -> high | medium | info (set by the scanner)
         self.manual = []          # (plugin, port, command)
         self.results = []         # runner.Result
         self.vhosts = set()       # hostnames sent as Host header to web services

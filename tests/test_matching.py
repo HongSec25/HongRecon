@@ -58,6 +58,31 @@ def test_cms_plugins_are_finding_triggered():
     assert P["joomscan"].triggered_by == ("Joomla detected",)
 
 
+def _hits(line):
+    return {p.description for p in CFG.patterns if p.regex.search(line)}
+
+
+def test_every_shipped_pattern_has_a_severity():
+    assert {p.severity for p in CFG.patterns} <= {"high", "medium", "info"}
+    by = {p.description: p.severity for p in CFG.patterns}
+    assert by["Anonymous FTP login allowed"] == "high"
+    assert by["robots.txt Disallow entry"] == "info"
+
+
+def test_sensitive_file_pattern_matches_feroxbuster_lines():
+    assert "Sensitive file reachable" in _hits("200      GET       12l       30w      456c http://h:8080/.env")
+    assert "Sensitive file reachable" in _hits("200      GET        1l        2w       90c http://h/site/backup.zip")
+    assert "Sensitive file reachable" not in _hits("404      GET        9l       31w      271c http://h/.env")
+    assert "Sensitive file reachable" not in _hits("200      GET       12l       30w      456c http://h/index.html")
+
+
+def test_credential_and_key_patterns():
+    assert "Credential-like string in output" in _hits("db_password = hunter2")
+    assert "Credential-like string in output" not in _hits("password: ****")
+    assert "Private key material in output" in _hits("-----BEGIN RSA PRIVATE KEY-----")
+    assert "Admin or login panel found" in _hits("301      GET        9l       28w      311c http://h/admin")
+
+
 def test_credential_plugins_need_creds():
     for name in ("smbclient-auth", "smbmap-auth", "rpcclient-auth"):
         assert P[name].needs_creds

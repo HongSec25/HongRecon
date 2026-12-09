@@ -117,6 +117,16 @@ def test_base_config_world_writable_ok_for_owner(tmp_path):
     load(base)
 
 
+def test_pattern_severity_validated(tmp_path):
+    good = {"plugins": one()["plugins"], "patterns": [{"description": "d", "regex": "x", "severity": "high"}]}
+    assert load(write(tmp_path, good)).patterns[0].severity == "high"
+    default = {"plugins": one()["plugins"], "patterns": [{"description": "d", "regex": "x"}]}
+    assert load(write(tmp_path, default, "d.json")).patterns[0].severity == "info"
+    bad = {"plugins": one()["plugins"], "patterns": [{"description": "d", "regex": "x", "severity": "critical"}]}
+    with pytest.raises(ConfigError):
+        load(write(tmp_path, bad, "b.json"))
+
+
 def test_option_value_rules():
     assert validate_option_value("php,txt") is None
     assert validate_option_value("-x") is not None

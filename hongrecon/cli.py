@@ -14,7 +14,7 @@ from .manifest import verify as verify_manifest
 from .models import Target
 from .scanner import Recon, validate_nmap_extra
 from .targets import HOST_RE, TargetError, parse_nets, prepare
-from .ui import log
+from .ui import SEP, box, log
 
 DEFAULT_CONFIG = Path(__file__).resolve().parent / "data" / "plugins.json"
 _PORT_TOKEN = re.compile(r"^(\d{1,5})(?:-(\d{1,5}))?$")
@@ -228,6 +228,8 @@ def build_parser(cfg) -> argparse.ArgumentParser:
     g.add_argument("--cherrytree", action="store_true", help="also write report/cherrytree.ctd")
 
     g = p.add_argument_group("misc")
+    g.add_argument("-v", "--verbose", action="store_true",
+                   help="show every command as it starts (and informational findings in the summary)")
     g.add_argument("--heartbeat", type=ranged(5, 3600), default=60)
     g.add_argument("--profile", metavar="NAME",
                    help="named bundle of defaults from the config (explicit flags still win), "
@@ -316,8 +318,17 @@ async def _amain(args, cfg) -> int:
     log.open(base / "hongrecon.log")
     fsutil.chown(base / "hongrecon.log")
 
-    print(f"HongRecon {__version__} - only scan systems you are authorised to test.")
-    print(f"pid {os.getpid()}: press Ctrl+\\ (or `kill -USR1 {os.getpid()}`) for a status table, Ctrl+C to stop.\n")
+    log.verbose = args.verbose
+    if log.tty:
+        for line in box([f"HongRecon {__version__}  {SEP}  service enumeration",
+                         "Only scan systems you are authorised to test."]):
+            log.raw(line, "title")
+        log.raw(f"pid {os.getpid()}  {SEP}  Ctrl+\\ status table  {SEP}  Ctrl+C stop  "
+                f"{SEP}  -v show commands", "dim")
+    else:
+        print(f"HongRecon {__version__} - only scan systems you are authorised to test.")
+        print(f"pid {os.getpid()}: press Ctrl+\\ (or `kill -USR1 {os.getpid()}`) for a status table, Ctrl+C to stop.")
+    log.raw("")
     recon.preflight()
     targets = [Target(a, base) for a in addrs]
     log("info", "main", f"{len(targets)} target(s), {len(recon.plugins)} plugin(s), output: {base}")
