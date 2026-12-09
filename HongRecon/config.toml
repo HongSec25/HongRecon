@@ -1,6 +1,0 @@
-[settings]
-threads = 10
-timeout = 300
-
-[wordlists]
-dirb = "/usr/share/seclists/Discovery/Web-Content/raft-medium-directories.txt"
