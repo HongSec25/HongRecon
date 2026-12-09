@@ -1,5 +1,6 @@
 import asyncio
 import json
+import sys
 import xml.etree.ElementTree as ET
 from types import SimpleNamespace
 
@@ -105,6 +106,47 @@ def test_html_report_escapes_hostile_text(tmp_path):
     assert "&lt;script&gt;alert(1)" in page
     assert "<script>alert(1)" not in page and "<img src=x" not in page
     assert "Content-Security-Policy" in page
+
+
+def test_interrupted_command_is_reported_as_partial(tmp_path):
+    t = make_target(tmp_path)
+    t.results.append(Result("tcp_80_feroxbuster", None, 293.0, "feroxbuster -u http://10.0.0.1", "interrupted"))
+    write_reports(t)
+    md = (t.reportdir / "summary.md").read_text(encoding="utf-8")
+    page = (t.reportdir / "index.html").read_text(encoding="utf-8")
+    assert "Partial results" in md and "tcp_80_feroxbuster" in md
+    assert "Partial results" in page and "interrupted" in page
+    write_index(tmp_path, [t])
+    assert "partial" in (tmp_path / "index.html").read_text(encoding="utf-8")
+    assert json.loads((t.reportdir / "summary.json").read_text(encoding="utf-8"))["complete"] is False
+
+
+def test_complete_run_has_no_partial_banner(tmp_path):
+    t = make_target(tmp_path)
+    write_reports(t)
+    assert "Partial results" not in (t.reportdir / "summary.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="needs Linux")
+def test_cancelled_command_leaves_an_interrupted_result(tmp_path):
+    opts = SimpleNamespace(max_scans=2, max_port_scans=1, max_heavy=1, timeout=30, dry_run=False,
+                           resume=False, proxychains=False, max_output_mb=1, max_file_mb=0,
+                           min_free_mb=0, max_per_target=2)
+
+    async def scenario():
+        runner = Runner(opts, Privs(False, 1000, 1000, str(tmp_path)))
+        t = Target("10.0.0.1", tmp_path)
+        task = asyncio.ensure_future(runner.run(t, "slow", ["sleep", "30"]))
+        await asyncio.sleep(0.5)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        return t
+
+    t = asyncio.run(scenario())
+    assert [r.status for r in t.results] == ["interrupted"]
 
 
 def test_index_and_aggregate_json(tmp_path):

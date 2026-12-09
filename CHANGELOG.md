@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- CLI: long commands are shortened on screen (full text stays in the log and report), dimmed
+  timestamps, `NO_COLOR` is honoured, and the end-of-run summary is an aligned table with
+  duration and per-service lines.
+- Interrupted commands (Ctrl+C, target timeout) are now recorded as `interrupted` instead of
+  vanishing from the report; reports show a "partial results" banner.
+- HTML report: stat cards, section navigation, status badges, per-target complete/partial state.
+- The base config may be owner-writable for non-root users (CI runners); extra configs stay strict.
+
 ## 2.3.0
 Performance
 - Detail scans start from nmap's "Discovered open port" lines during `-p-`, so late ports are

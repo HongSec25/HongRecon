@@ -115,7 +115,7 @@ class Result:
     rc: Optional[int]
     secs: float
     cmd: str
-    status: str   # ok failed timeout truncated missing resumed dry-run
+    status: str   # ok failed timeout truncated missing resumed dry-run refused interrupted
 
 
 class Runner:
@@ -231,6 +231,10 @@ class Runner:
             except asyncio.TimeoutError:
                 status = "timeout"
                 log("warn", t.address, f"{name}: timed out after {timeout}s - killing")
+            except asyncio.CancelledError:
+                # Ctrl+C / --target-timeout: keep a record so the report shows what never finished
+                t.results.append(Result(name, None, time.monotonic() - start, cmd_str, "interrupted"))
+                raise
             if status != "ok":
                 await self._terminate(proc)
             rc = proc.returncode

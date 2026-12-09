@@ -14,6 +14,7 @@ import json
 import re
 import time
 import xml.etree.ElementTree as ET
+from collections import Counter
 from urllib.parse import quote
 
 from . import fsutil
@@ -29,6 +30,13 @@ def _md(text, limit: int = 300) -> str:
 
 def _e(text, limit: int = 2000) -> str:
     return html.escape(sanitize(text, limit), quote=True)
+
+
+def _stats(t):
+    """(status counts, names of commands that never finished)."""
+    counts = Counter(r.status for r in t.results)
+    unfinished = [r.name for r in t.results if r.status in ("interrupted", "timeout")]
+    return counts, unfinished
 
 
 def _load_previous(t):
@@ -61,8 +69,17 @@ def write_reports(t, cherrytree: bool = False) -> None:
     changes = compute_changes(prev, svcs, t.findings)
 
     # ---- summary.md ------------------------------------------------------
+    counts, unfinished = _stats(t)
     lines = [f"# HongRecon summary - {t.address}", "", f"Generated: {now}", "",
-             "## Open services", "",
+             f"**Overview:** {len(svcs)} open service(s), {len(t.findings)} finding(s), "
+             f"{len(t.results)} command(s) ({counts['ok']} ok, "
+             f"{counts['failed'] + counts['truncated']} failed/truncated, "
+             f"{counts['timeout'] + counts['interrupted']} not finished)", ""]
+    if unfinished:
+        lines += ["> **Partial results:** these commands did not finish: "
+                  + ", ".join(f"`{_md(n)}`" for n in unfinished)
+                  + ". Re-run with `--resume` to skip the ones that completed.", ""]
+    lines += ["## Open services", "",
              "| Port | Service | Product / version |", "|------|---------|-------------------|"]
     for s in svcs:
         pv = _md(f"{s['product']} {s['version']}") or "-"
@@ -121,6 +138,7 @@ def write_reports(t, cherrytree: bool = False) -> None:
         "findings": [{"source": s, "description": d, "text": x} for s, d, x in t.findings],
         "commands": [{"name": r.name, "status": r.status, "rc": r.rc, "seconds": round(r.secs, 1)}
                      for r in t.results],
+        "complete": not unfinished,
     }
     fsutil.write_text(t.reportdir / "summary.json", json.dumps(data, indent=2))
 
@@ -141,6 +159,13 @@ table{border-collapse:collapse;width:100%;margin:8px 0}th,td{border:1px solid va
 th{background:rgba(127,127,127,.12)}a{color:var(--ac)}code{font-family:ui-monospace,monospace;font-size:12.5px;word-break:break-all}
 .ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}.mut{color:var(--mut)}
 input{padding:6px 9px;border:1px solid var(--bd);border-radius:6px;background:var(--bg);color:var(--fg);width:260px}
+.cards{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0}
+.card{border:1px solid var(--bd);border-radius:8px;padding:8px 16px;min-width:96px}
+.card b{display:block;font-size:22px;line-height:1.2}.card span{color:var(--mut);font-size:12px}
+.pill{display:inline-block;padding:0 8px;border-radius:10px;font-size:12px;border:1px solid currentColor}
+.banner{border:1px solid var(--warn);color:var(--warn);border-radius:6px;padding:8px 12px;margin:12px 0}
+nav a{margin-right:14px}
+tbody tr:hover{background:rgba(127,127,127,.08)}
 """
 _JS = """
 document.querySelectorAll('input[data-filter]').forEach(function(box){
@@ -152,7 +177,14 @@ document.querySelectorAll('input[data-filter]').forEach(function(box){
 _CSP = ("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; "
         "style-src 'unsafe-inline'; script-src 'unsafe-inline'\">")
 _STATUS_CLASS = {"ok": "ok", "resumed": "ok", "failed": "bad", "timeout": "warn",
-                 "truncated": "warn", "missing": "mut", "dry-run": "mut"}
+                 "truncated": "warn", "missing": "mut", "dry-run": "mut", "refused": "bad",
+                 "interrupted": "warn"}
+
+
+def _cards(items) -> str:
+    return "<div class=\"cards\">" + "".join(
+        f"<div class=\"card\"><b class=\"{cls}\">{_e(val)}</b><span>{_e(label)}</span></div>"
+        for val, label, cls in items) + "</div>"
 
 
 def _page(title: str, body: str) -> str:
@@ -163,7 +195,23 @@ def _page(title: str, body: str) -> str:
 
 
 def _html_target(t, svcs, now, changes) -> str:
-    out = [f"<h1>{_e(t.address)}</h1><p class=\"mut\">Generated {_e(now)} by HongRecon</p>"]
+    counts, unfinished = _stats(t)
+    out = [f"<h1>{_e(t.address)}</h1><p class=\"mut\">Generated {_e(now)} by HongRecon</p>",
+           _cards([(len(svcs), "open services", "ok" if svcs else "mut"),
+                   (len(t.findings), "findings", "warn" if t.findings else "mut"),
+                   (len(t.vhosts), "virtual hosts", "mut"),
+                   (counts["ok"], "commands ok", "ok"),
+                   (counts["failed"] + counts["truncated"], "failed / truncated",
+                    "bad" if counts["failed"] + counts["truncated"] else "mut"),
+                   (counts["timeout"] + counts["interrupted"], "not finished",
+                    "warn" if unfinished else "mut")]),
+           "<nav><a href=\"#services\">Services</a><a href=\"#findings\">Findings</a>"
+           "<a href=\"#changes\">Changes</a><a href=\"#commands\">Commands</a>"
+           "<a href=\"#manual\">Manual</a></nav>"]
+    if unfinished:
+        out.append("<div class=\"banner\"><b>Partial results.</b> These commands did not finish: "
+                   + ", ".join(f"<code>{_e(n)}</code>" for n in unfinished)
+                   + ". Re-run with <code>--resume</code> to skip the ones that completed.</div>")
 
     rows = []
     for s in svcs:
@@ -173,7 +221,7 @@ def _html_target(t, svcs, now, changes) -> str:
             for r in t.results if r.name.startswith(prefix) and r.status in ("ok", "failed", "timeout", "truncated"))
         pv = _e(f"{s['product']} {s['version']}".strip()) or "-"
         rows.append(f"<tr><td>{s['port']}/{s['proto']}</td><td>{_e(s['service'])}</td><td>{pv}</td><td>{links}</td></tr>")
-    out.append("<h2>Open services</h2><input data-filter=\"#svc\" placeholder=\"filter...\">"
+    out.append("<h2 id=\"services\">Open services</h2><input data-filter=\"#svc\" placeholder=\"filter...\">"
                "<table id=\"svc\"><thead><tr><th>Port</th><th>Service</th><th>Product</th><th>Outputs</th></tr></thead>"
                f"<tbody>{''.join(rows) or '<tr><td colspan=4>none found</td></tr>'}</tbody></table>")
 
@@ -182,7 +230,7 @@ def _html_target(t, svcs, now, changes) -> str:
 
     frows = "".join(f"<tr><td>{_e(d)}</td><td><code>{_e(x)}</code></td><td>{_e(s)}</td></tr>"
                     for s, d, x in t.findings)
-    out.append("<h2>Findings</h2><p class=\"mut\">Pattern matches only; verify manually.</p>"
+    out.append("<h2 id=\"findings\">Findings</h2><p class=\"mut\">Pattern matches only; verify manually.</p>"
                "<input data-filter=\"#fnd\" placeholder=\"filter...\">"
                "<table id=\"fnd\"><thead><tr><th>Finding</th><th>Line</th><th>Source</th></tr></thead>"
                f"<tbody>{frows or '<tr><td colspan=3>none</td></tr>'}</tbody></table>")
@@ -193,19 +241,20 @@ def _html_target(t, svcs, now, changes) -> str:
                     for pr, p, n in changes["missing_services"]]
                  + [f"<li class=\"ok\">new finding {_e(d)}: <code>{_e(x)}</code></li>"
                     for d, x in changes["new_findings"]])
-        out.append("<h2>Changes since previous run</h2><ul>" + ("".join(items) or "<li>no changes</li>") + "</ul>")
+        out.append("<h2 id=\"changes\">Changes since previous run</h2><ul>" + ("".join(items) or "<li>no changes</li>") + "</ul>")
 
     crow = "".join(
         f"<tr><td><a href=\"../scans/{quote(r.name)}.txt\">{_e(r.name)}</a></td>"
-        f"<td class=\"{_STATUS_CLASS.get(r.status, '')}\">{_e(r.status)}</td><td>{r.rc}</td><td>{r.secs:.0f}s</td>"
+        f"<td><span class=\"pill {_STATUS_CLASS.get(r.status, '')}\">{_e(r.status)}</span></td>"
+        f"<td>{'-' if r.rc is None else r.rc}</td><td>{r.secs:.0f}s</td>"
         f"<td><code>{_e(r.cmd, 600)}</code></td></tr>" for r in t.results)
-    out.append("<h2>Commands</h2><input data-filter=\"#cmd\" placeholder=\"filter...\">"
+    out.append("<h2 id=\"commands\">Commands</h2><input data-filter=\"#cmd\" placeholder=\"filter...\">"
                "<table id=\"cmd\"><thead><tr><th>Scan</th><th>Status</th><th>rc</th><th>Time</th><th>Command</th></tr></thead>"
                f"<tbody>{crow}</tbody></table>")
 
     mrows = "".join(f"<tr><td>{_e(p)}</td><td>{_e(port)}</td><td><code>{_e(c, 1000)}</code></td></tr>"
                     for p, port, c in sorted(set(t.manual)))
-    out.append("<h2>Suggested manual commands</h2><p class=\"mut\">Not executed by HongRecon.</p>"
+    out.append("<h2 id=\"manual\">Suggested manual commands</h2><p class=\"mut\">Not executed by HongRecon.</p>"
                "<table><thead><tr><th>Plugin</th><th>Port</th><th>Command</th></tr></thead>"
                f"<tbody>{mrows or '<tr><td colspan=3>none</td></tr>'}</tbody></table>")
     return _page(f"HongRecon - {t.address}", "".join(out))
@@ -216,12 +265,23 @@ def write_index(base, targets) -> None:
     rows, agg = [], []
     for t in targets:
         ports = ", ".join(f"{s['port']}/{s['proto']}" for s in sorted(t.services, key=lambda s: (s['proto'], s['port'])))
+        _c, unfinished = _stats(t)
+        state = ("<span class=\"pill warn\">partial</span>" if unfinished
+                 else "<span class=\"pill ok\">complete</span>")
         rows.append(f"<tr><td><a href=\"{quote(t.address)}/report/index.html\">{_e(t.address)}</a></td>"
-                    f"<td>{len(t.services)}</td><td>{len(t.findings)}</td><td>{_e(ports, 500) or '-'}</td></tr>")
+                    f"<td>{state}</td><td>{len(t.services)}</td><td>{len(t.findings)}</td>"
+                    f"<td>{_e(ports, 500) or '-'}</td></tr>")
         agg.append({"target": t.address, "services": len(t.services), "findings": len(t.findings),
-                    "ports": [f"{s['port']}/{s['proto']}" for s in t.services]})
-    body = ("<h1>HongRecon results</h1><input data-filter=\"#tg\" placeholder=\"filter...\">"
-            "<table id=\"tg\"><thead><tr><th>Target</th><th>Services</th><th>Findings</th><th>Ports</th></tr></thead>"
+                    "ports": [f"{s['port']}/{s['proto']}" for s in t.services],
+                    "complete": not unfinished})
+    body = ("<h1>HongRecon results</h1>"
+            + _cards([(len(targets), "targets", "mut"),
+                      (sum(len(t.services) for t in targets), "open services", "ok"),
+                      (sum(len(t.findings) for t in targets), "findings",
+                       "warn" if any(t.findings for t in targets) else "mut")])
+            + "<input data-filter=\"#tg\" placeholder=\"filter...\">"
+            "<table id=\"tg\"><thead><tr><th>Target</th><th>Status</th><th>Services</th>"
+            "<th>Findings</th><th>Ports</th></tr></thead>"
             f"<tbody>{''.join(rows)}</tbody></table>")
     fsutil.write_text(base / "index.html", _page("HongRecon results", body))
     fsutil.write_text(base / "summary.json", json.dumps(agg, indent=2))

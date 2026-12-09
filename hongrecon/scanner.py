@@ -8,6 +8,7 @@ import re
 import shlex
 import signal
 import time
+from collections import Counter
 from contextlib import AsyncExitStack
 from urllib.parse import urlsplit
 
@@ -20,7 +21,7 @@ from .report import write_index, write_reports
 from .runner import Runner
 from .targets import HOST_RE
 from .topports import compress, top_tcp_ports
-from .ui import log, sanitize
+from .ui import log, sanitize, table
 
 MAX_AUTO_VHOSTS = 6
 
@@ -521,6 +522,7 @@ class Recon:
 
     async def run(self, targets: list, base) -> int:
         self.targets = targets
+        self._t0 = time.monotonic()
         loop = asyncio.get_running_loop()
         main = asyncio.current_task()
         for sig in (signal.SIGINT, signal.SIGTERM):
@@ -567,11 +569,32 @@ class Recon:
         return rc
 
     def print_summary(self, targets: list) -> None:
-        log("info", "summary", "=" * 50)
+        elapsed = int(time.monotonic() - getattr(self, "_t0", time.monotonic()))
+        log.raw("")
+        log.raw(f"== HongRecon summary - {elapsed // 60}m{elapsed % 60:02d}s ==", "info")
+        rows, partial = [], False
         for t in targets:
-            ports = ", ".join(f"{s['port']}/{s['proto']}({s['service']})"
-                              for s in sorted(t.services, key=lambda x: (x["proto"], x["port"])))
-            log("ok", t.address, ports or "no open ports found")
-            log("info", t.address, f"{len(t.findings)} finding(s); report: {t.reportdir / 'index.html'}")
+            c = Counter(r.status for r in t.results)
+            bad = c["failed"] + c["timeout"] + c["truncated"] + c["interrupted"]
+            partial = partial or bool(c["interrupted"] or c["timeout"])
+            cmds = f"{c['ok']} ok" + (f", {bad} not completed" if bad else "")
+            rows.append([t.address, len(t.services), len(t.findings), cmds])
+        for line in table(["Target", "Services", "Findings", "Commands"], rows):
+            log.raw(line)
+        for t in targets:
+            svcs = sorted(t.services, key=lambda x: (x["proto"], x["port"]))
+            log.raw("")
+            log.raw(f"{t.address}: " + ("" if svcs else "no open ports found"), "ok")
+            for s in svcs[:25]:
+                pv = f"{s['product']} {s['version']}".strip()
+                log.raw(f"  {s['port']}/{s['proto']:<4} {s['service']:<12} {pv}".rstrip())
+            if len(svcs) > 25:
+                log.raw(f"  ... and {len(svcs) - 25} more (see the report)")
+            log.raw(f"  report: {t.reportdir / 'index.html'}")
+        if partial:
+            log.raw("")
+            log.raw("Some commands were interrupted or timed out: results are partial. "
+                    "Re-run with --resume to skip the ones that finished.", "warn")
         if self.runner.missing:
-            log("warn", "summary", "missing tools: " + ", ".join(sorted(self.runner.missing)))
+            log.raw("")
+            log.raw("Missing tools (plugins skipped): " + ", ".join(sorted(self.runner.missing)), "warn")
