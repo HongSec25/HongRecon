@@ -139,9 +139,13 @@ def _sudo_uid() -> int:
     return int(v) if v.isdigit() else -1
 
 
-def check_file_safe(path: Path) -> None:
+def check_file_safe(path: Path, base: bool = False) -> None:
     st = os.stat(path)
-    if st.st_mode & stat.S_IWOTH:
+    # The base config lives in the install directory, whose permissions depend on how
+    # Python was installed (e.g. CI runners, umask 000). For a non-root user who owns the
+    # file that is acceptable; as root, or for any extra/user config, it is still refused.
+    lenient = base and os.geteuid() != 0 and st.st_uid == os.geteuid()
+    if st.st_mode & stat.S_IWOTH and not lenient:
         raise ConfigError(f"{path} is world-writable; refusing to load "
                           f"(it controls which programs are executed). chmod o-w it.")
     if os.geteuid() == 0 and st.st_uid not in (0, _sudo_uid()):
@@ -176,10 +180,10 @@ def _is_int(v) -> bool:
     return isinstance(v, int) and not isinstance(v, bool)
 
 
-def _read(path, errors):
+def _read(path, errors, base: bool = False):
     path = Path(path)
     try:
-        check_file_safe(path)
+        check_file_safe(path, base)
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError, ConfigError) as exc:
         errors.append(f"{path}: {exc}")
@@ -239,8 +243,8 @@ def _parse_options(raw, where, errors) -> list:
 def load(path, allow_shell: bool = False, extra_files=()) -> Config:
     errors: list = []
     sources = []
-    for pth in [path, *extra_files]:
-        data = _read(pth, errors)
+    for i, pth in enumerate([path, *extra_files]):
+        data = _read(pth, errors, base=(i == 0))
         if data is not None:
             sources.append((Path(pth), data))
 

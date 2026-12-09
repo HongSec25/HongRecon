@@ -102,10 +102,19 @@ def test_duplicate_name_in_one_file_rejected(tmp_path):
 
 @pytest.mark.skipif(not hasattr(os, "chmod") or os.name != "posix", reason="posix only")
 def test_world_writable_config_refused(tmp_path):
-    path = write(tmp_path, one())
-    os.chmod(path, 0o666)
-    with pytest.raises(ConfigError):
-        load(path)
+    base = write(tmp_path, one())
+    extra = tmp_path / "extra.json"
+    extra.write_text(json.dumps(one()), encoding="utf-8")
+    os.chmod(extra, 0o666)
+    with pytest.raises(ConfigError):          # extra/user configs are always strict
+        load(base, extra_files=[extra])
+
+
+@pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="non-root posix only")
+def test_base_config_world_writable_ok_for_owner(tmp_path):
+    base = write(tmp_path, one())
+    os.chmod(base, 0o666)                      # e.g. CI runner install dir
+    load(base)
 
 
 def test_option_value_rules():
