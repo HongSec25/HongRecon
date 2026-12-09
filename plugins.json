@@ -1,0 +1,642 @@
+{
+  "wordlists": {
+    "dirs": [
+      "/usr/share/seclists/Discovery/Web-Content/raft-medium-directories.txt",
+      "/usr/share/wordlists/dirbuster/directory-list-2.3-medium.txt",
+      "/usr/share/wordlists/dirb/common.txt"
+    ],
+    "snmp": [
+      "/usr/share/seclists/Discovery/SNMP/common-snmp-community-strings.txt",
+      "/usr/share/doc/onesixtyone/dict.txt"
+    ],
+    "subdomains": [
+      "/usr/share/seclists/Discovery/DNS/subdomains-top1million-5000.txt"
+    ]
+  },
+
+  "exam": {
+    "banned_tools": ["msfconsole", "msfvenom", "msfdb", "sqlmap", "nessus", "nessuscli", "openvas", "gvm-cli", "beef-xss"],
+    "banned_tags": ["exploit", "bruteforce"]
+  },
+
+  "profiles": {
+    "gentle": {
+      "max_scans": 3, "max_port_scans": 2, "max_targets": 2, "max_per_target": 2, "max_heavy": 1,
+      "timing": 2, "no_udp": true, "exclude_tags": ["dirbuster", "slow"]
+    },
+    "ctf": {"max_scans": 15, "max_per_target": 8, "timing": 4, "min_rate": 1000},
+    "thorough": {"udp_ports": 100, "top_ports": 5000, "timeout": 7200, "timing": 3}
+  },
+
+  "aliases": {
+    "http-proxy": "http",
+    "http-alt": "http",
+    "vnc-http": "http",
+    "https-alt": "https",
+    "microsoft-ds": "smb",
+    "netbios-ssn": "smb",
+    "ms-sql-s": "mssql",
+    "ms-wbt-server": "rdp",
+    "domain": "dns",
+    "sunrpc": "rpc",
+    "rpcbind": "rpc",
+    "postgresql": "postgres",
+    "ldapssl": "ldaps",
+    "imaps": "imap",
+    "pop3s": "pop3",
+    "smtps": "smtp",
+    "submission": "smtp",
+    "ajp13": "ajp",
+    "wsman": "winrm"
+  },
+
+  "port_hints": {
+    "tcp/21": "ftp",
+    "tcp/22": "ssh",
+    "tcp/23": "telnet",
+    "tcp/25": "smtp",
+    "tcp/53": "dns",
+    "tcp/80": "http",
+    "tcp/110": "pop3",
+    "tcp/111": "rpc",
+    "tcp/135": "msrpc",
+    "tcp/139": "smb",
+    "tcp/143": "imap",
+    "tcp/389": "ldap",
+    "tcp/443": "https",
+    "tcp/445": "smb",
+    "tcp/873": "rsync",
+    "tcp/1433": "mssql",
+    "tcp/2049": "nfs",
+    "tcp/3306": "mysql",
+    "tcp/3389": "rdp",
+    "tcp/5432": "postgres",
+    "tcp/5900": "vnc",
+    "tcp/6379": "redis",
+    "tcp/8009": "ajp",
+    "tcp/8080": "http",
+    "tcp/8443": "https",
+    "tcp/11211": "memcached",
+    "tcp/27017": "mongodb",
+    "udp/53": "dns",
+    "udp/69": "tftp",
+    "udp/161": "snmp"
+  },
+
+  "patterns": [
+    {"description": "Anonymous FTP login allowed", "regex": "Anonymous FTP login allowed"},
+    {"description": "Script reports VULNERABLE", "regex": "\\bVULNERABLE\\b"},
+    {"description": "SMB null/guest session", "regex": "(?i)(allows sessions using username '', password ''|null session|Server allows authentication as guest)"},
+    {"description": "SMB signing disabled / not required", "regex": "(?i)message_signing:\\s*disabled|signing enabled but not required"},
+    {"description": "SMB share with write access", "regex": "READ, WRITE"},
+    {"description": "robots.txt Disallow entry", "regex": "^Disallow:\\s*/\\S+"},
+    {"description": "Directory listing enabled", "regex": "Index of /"},
+    {"description": "SNMP default community string", "regex": "\\[(public|private)\\]"},
+    {"description": "SMTP open relay", "regex": "(?i)server is an open relay"},
+    {"description": "Risky HTTP methods", "regex": "Potentially risky methods:.*(PUT|DELETE|PATCH)"},
+    {"description": "NFS export visible", "regex": "^/\\S+\\s+\\*"},
+    {"description": "SSLv2/SSLv3 or weak protocol enabled", "regex": "(?i)(SSLv2|SSLv3)\\s+enabled"},
+    {"description": "Zone transfer succeeded", "regex": "(?i)\\bAXFR\\b.*\\bXFR size\\b"},
+    {"description": "WordPress detected", "regex": "(?i)wp-content|wp-includes|WordPress\\["},
+    {"description": "Joomla detected", "regex": "(?i)Joomla!?\\s*-|/media/jui/|Joomla\\["},
+    {"description": "WinRM endpoint responds", "regex": "(?i)Microsoft-HTTPAPI.*|WSMANIDENTIFY|wsman"},
+    {"description": "Redis answers without authentication", "regex": "^redis_version:"},
+    {"description": "MongoDB reachable without authentication", "regex": "(?i)mongodb-databases|databases\\s*:"},
+    {"description": "security.txt present", "regex": "(?i)^Contact:\\s*\\S+"}
+  ],
+
+  "plugins": [
+    {
+      "name": "whatweb",
+      "services": ["^https?$"],
+      "tags": ["default", "web", "safe"],
+      "priority": 4,
+      "vhosts": true,
+      "command": "whatweb -a 3 --no-errors --max-redirects=0 --header {hosthdr} {scheme}://{address}:{port}",
+      "timeout": 600
+    },
+    {
+      "name": "curl-headers",
+      "services": ["^https?$"],
+      "tags": ["default", "web", "safe"],
+      "priority": 2,
+      "vhosts": true,
+      "command": "curl -sk -i -m 20 -H {hosthdr} {scheme}://{address}:{port}/",
+      "timeout": 60
+    },
+    {
+      "name": "curl-robots",
+      "services": ["^https?$"],
+      "tags": ["default", "web", "safe"],
+      "priority": 2,
+      "vhosts": true,
+      "command": "curl -sk -m 20 -H {hosthdr} {scheme}://{address}:{port}/robots.txt",
+      "timeout": 60
+    },
+    {
+      "name": "curl-security-txt",
+      "services": ["^https?$"],
+      "tags": ["default", "web", "safe"],
+      "priority": 2,
+      "vhosts": true,
+      "command": "curl -sk -m 20 -H {hosthdr} {scheme}://{address}:{port}/.well-known/security.txt",
+      "timeout": 60
+    },
+    {
+      "name": "nmap-http",
+      "services": ["^https?$"],
+      "tags": ["default", "web", "safe"],
+      "priority": 3,
+      "command": "nmap -Pn -sV -p{port} --script=http-enum,http-title,http-headers,http-methods,http-robots.txt {address}",
+      "timeout": 900,
+      "manual": [
+        "nikto -h {scheme}://{address}:{port} -output {loot}/nikto_{port}.txt"
+      ]
+    },
+    {
+      "name": "feroxbuster",
+      "description": "Directory brute force (default dirbuster). Alternatives: gobuster, ffuf, dirsearch (tag dirbuster-alt).",
+      "services": ["^https?$"],
+      "tags": ["default", "web", "dirbuster"],
+      "heavy": true,
+      "scan_output": false,
+      "priority": 8,
+      "max_target_instances": 2,
+      "options": {
+        "threads": {"type": "int", "default": 30, "min": 1, "max": 200, "help": "feroxbuster threads"},
+        "depth": {"type": "int", "default": 2, "min": 1, "max": 10, "help": "recursion depth"},
+        "extensions": {"type": "str", "default": "txt,html,php,asp,aspx,jsp", "help": "file extensions to try"}
+      },
+      "vhosts": true,
+      "command": "feroxbuster -u {scheme}://{address}:{port} -H {hosthdr} -w {wl_dirs} -x {opt_extensions} -k -q -t {opt_threads} -d {opt_depth} --no-state -o {prefix}_results.log",
+      "timeout": 3600
+    },
+    {
+      "name": "gobuster",
+      "services": ["^https?$"],
+      "tags": ["web", "dirbuster-alt"],
+      "enabled": false,
+      "heavy": true,
+      "scan_output": false,
+      "priority": 8,
+      "options": {
+        "threads": {"type": "int", "default": 30, "min": 1, "max": 200, "help": "gobuster threads"},
+        "extensions": {"type": "str", "default": "txt,html,php,asp,aspx,jsp", "help": "file extensions to try"}
+      },
+      "vhosts": true,
+      "command": "gobuster dir -u {scheme}://{address}:{port} -H {hosthdr} -w {wl_dirs} -x {opt_extensions} -t {opt_threads} -k -q -o {prefix}_results.log",
+      "timeout": 3600
+    },
+    {
+      "name": "ffuf",
+      "services": ["^https?$"],
+      "tags": ["web", "dirbuster-alt"],
+      "enabled": false,
+      "heavy": true,
+      "scan_output": false,
+      "priority": 8,
+      "options": {
+        "threads": {"type": "int", "default": 40, "min": 1, "max": 200, "help": "ffuf threads"}
+      },
+      "vhosts": true,
+      "command": "ffuf -u {scheme}://{address}:{port}/FUZZ -H {hosthdr} -w {wl_dirs} -t {opt_threads} -mc 200,204,301,302,307,401,403 -s -of json -o {prefix}_results.json",
+      "timeout": 3600
+    },
+    {
+      "name": "dirsearch",
+      "services": ["^https?$"],
+      "tags": ["web", "dirbuster-alt"],
+      "enabled": false,
+      "heavy": true,
+      "scan_output": false,
+      "priority": 8,
+      "options": {
+        "threads": {"type": "int", "default": 30, "min": 1, "max": 200, "help": "dirsearch threads"},
+        "extensions": {"type": "str", "default": "txt,html,php,asp,aspx,jsp", "help": "file extensions to try"}
+      },
+      "vhosts": true,
+      "command": "dirsearch -u {scheme}://{address}:{port} -H {hosthdr} -w {wl_dirs} -e {opt_extensions} -t {opt_threads} -o {prefix}_results.txt",
+      "timeout": 3600
+    },
+    {
+      "name": "nikto",
+      "services": ["^https?$"],
+      "tags": ["web", "slow"],
+      "enabled": false,
+      "heavy": true,
+      "priority": 9,
+      "vhosts": true,
+      "command": "nikto -h {scheme}://{address}:{port} -vhost {host} -ask no -nointeractive",
+      "timeout": 3600
+    },
+    {
+      "name": "wpscan",
+      "description": "WordPress scan. Runs automatically, once per web service, after WordPress is detected.",
+      "services": ["^https?$"],
+      "tags": ["web", "cms"],
+      "triggered_by": ["WordPress detected"],
+      "heavy": true,
+      "priority": 8,
+      "command": "wpscan --url {scheme}://{address}:{port}/ --no-update --disable-tls-checks --random-user-agent -e vp,u",
+      "timeout": 3600
+    },
+    {
+      "name": "joomscan",
+      "description": "Joomla scan. Runs automatically after Joomla is detected.",
+      "services": ["^https?$"],
+      "tags": ["web", "cms"],
+      "triggered_by": ["Joomla detected"],
+      "heavy": true,
+      "priority": 8,
+      "command": "joomscan -u {scheme}://{address}:{port}/ --enumerate-components",
+      "timeout": 3600
+    },
+    {
+      "name": "vhost-enum",
+      "description": "Virtual host discovery. Runs only when --vhost-enum.hostname is given.",
+      "services": ["^https?$"],
+      "tags": ["web", "vhost"],
+      "heavy": true,
+      "scan_output": false,
+      "priority": 8,
+      "max_global_instances": 2,
+      "options": {
+        "hostname": {"type": "str", "default": "", "help": "base domain, e.g. example.htb"},
+        "threads": {"type": "int", "default": 20, "min": 1, "max": 100, "help": "gobuster threads"}
+      },
+      "requires": ["hostname"],
+      "command": "gobuster vhost -u {scheme}://{address}:{port} --domain {opt_hostname} --append-domain -w {wl_subdomains} -t {opt_threads} -k -q -o {prefix}_results.log",
+      "timeout": 3600
+    },
+    {
+      "name": "sslscan",
+      "services": ["^https?$", "^ldaps?$", "^imap$", "^pop3$", "^smtp$", "^ftp$"],
+      "require_ssl": true,
+      "tags": ["default", "tls", "safe"],
+      "priority": 6,
+      "command": "sslscan --no-colour {address}:{port}",
+      "timeout": 600
+    },
+    {
+      "name": "winrm-detect",
+      "description": "Probe /wsman on the standard WinRM ports (nmap often labels them plain http).",
+      "ports": [5985, 5986],
+      "proto": "tcp",
+      "tags": ["default", "winrm", "safe"],
+      "priority": 3,
+      "command": "curl -sk -i -m 20 {scheme}://{address}:{port}/wsman",
+      "timeout": 60,
+      "manual": [
+        "evil-winrm -i {address} -u <user> -p <password>"
+      ]
+    },
+
+    {
+      "name": "nmap-smb",
+      "services": ["^smb$"],
+      "tags": ["default", "smb", "safe"],
+      "priority": 3,
+      "command": "nmap -Pn -p{port} --script=smb-os-discovery,smb-protocols,smb2-security-mode,smb2-time,smb-enum-shares,smb-enum-users {address}",
+      "timeout": 900,
+      "manual": [
+        "nmap -Pn -p{port} --script=smb-vuln-* {address}",
+        "crackmapexec smb {address} -u '' -p '' --shares",
+        "smbclient //{address}/<share> -N"
+      ]
+    },
+    {
+      "name": "enum4linux-ng",
+      "services": ["^smb$"],
+      "ports": [139, 445],
+      "tags": ["default", "smb", "safe"],
+      "priority": 4,
+      "max_target_instances": 1,
+      "command": "enum4linux-ng -A {address}",
+      "timeout": 1200
+    },
+    {
+      "name": "smbclient-list",
+      "services": ["^smb$"],
+      "tags": ["default", "smb", "safe"],
+      "priority": 2,
+      "command": "smbclient -L //{address}/ -N",
+      "timeout": 120
+    },
+    {
+      "name": "smbmap",
+      "services": ["^smb$"],
+      "tags": ["default", "smb", "safe"],
+      "priority": 3,
+      "command": "smbmap -H {address} -u '' -p ''",
+      "timeout": 300
+    },
+
+    {
+      "name": "nmap-ftp",
+      "services": ["^ftp$"],
+      "tags": ["default", "ftp", "safe"],
+      "priority": 3,
+      "command": "nmap -Pn -sV -p{port} --script=ftp-anon,ftp-syst,ftp-bounce {address}",
+      "timeout": 600,
+      "manual": [
+        "hydra -L users.txt -P passwords.txt -s {port} ftp://{address}",
+        "ftp {address} {port}   # try anonymous / anonymous"
+      ]
+    },
+    {
+      "name": "nmap-ssh",
+      "services": ["^ssh$"],
+      "tags": ["default", "ssh", "safe"],
+      "priority": 3,
+      "command": "nmap -Pn -sV -p{port} --script=ssh2-enum-algos,ssh-auth-methods,ssh-hostkey {address}",
+      "timeout": 600,
+      "manual": ["hydra -L users.txt -P passwords.txt -s {port} ssh://{address}"]
+    },
+    {
+      "name": "nmap-smtp",
+      "services": ["^smtp$"],
+      "tags": ["default", "smtp", "safe"],
+      "priority": 3,
+      "command": "nmap -Pn -sV -p{port} --script=smtp-commands,smtp-open-relay,smtp-ntlm-info {address}",
+      "timeout": 600,
+      "manual": ["smtp-user-enum -M VRFY -U users.txt -t {address} -p {port}"]
+    },
+    {
+      "name": "nmap-pop3-imap",
+      "services": ["^pop3$", "^imap$"],
+      "tags": ["default", "mail", "safe"],
+      "priority": 3,
+      "command": "nmap -Pn -sV -p{port} --script=pop3-capabilities,imap-capabilities,imap-ntlm-info,pop3-ntlm-info {address}",
+      "timeout": 600
+    },
+
+    {
+      "name": "dns-reverse",
+      "services": ["^dns$"],
+      "tags": ["default", "dns", "safe"],
+      "priority": 2,
+      "command": "dig +short -x {address} @{address} -p {port}",
+      "timeout": 60
+    },
+    {
+      "name": "nmap-dns",
+      "services": ["^dns$"],
+      "tags": ["default", "dns", "safe"],
+      "priority": 3,
+      "command": "nmap -Pn -sV -p{port} --script=dns-nsid,dns-recursion {address}",
+      "timeout": 600
+    },
+    {
+      "name": "dns-zone-transfer",
+      "description": "Runs only when --dns-zone-transfer.domain is given.",
+      "services": ["^dns$"],
+      "proto": "tcp",
+      "tags": ["default", "dns", "safe"],
+      "priority": 3,
+      "options": {
+        "domain": {"type": "str", "default": "", "help": "domain to try an AXFR for"}
+      },
+      "requires": ["domain"],
+      "command": "dig axfr {opt_domain} @{address} -p {port}",
+      "timeout": 120
+    },
+    {
+      "name": "dnsrecon",
+      "description": "Standard DNS enumeration. Runs only when --dnsrecon.domain is given.",
+      "services": ["^dns$"],
+      "proto": "tcp",
+      "tags": ["dns", "safe"],
+      "priority": 5,
+      "options": {
+        "domain": {"type": "str", "default": "", "help": "domain to enumerate"}
+      },
+      "requires": ["domain"],
+      "command": "dnsrecon -d {opt_domain} -n {address} -t std,axfr",
+      "timeout": 900
+    },
+
+    {
+      "name": "onesixtyone",
+      "services": ["^snmp$"],
+      "proto": "udp",
+      "tags": ["default", "snmp", "safe"],
+      "priority": 3,
+      "command": "onesixtyone -c {wl_snmp} {address}",
+      "timeout": 600
+    },
+    {
+      "name": "snmpwalk",
+      "services": ["^snmp$"],
+      "proto": "udp",
+      "tags": ["default", "snmp", "safe"],
+      "priority": 4,
+      "options": {
+        "community": {"type": "str", "default": "public", "help": "SNMP community string"}
+      },
+      "command": "snmpwalk -c {opt_community} -v2c {address}",
+      "timeout": 900,
+      "manual": ["snmp-check {address} -c <community>"]
+    },
+    {
+      "name": "ldap",
+      "services": ["^ldaps?$"],
+      "tags": ["default", "ldap", "safe"],
+      "priority": 3,
+      "command": "nmap -Pn -sV -p{port} --script=ldap-rootdse,ldap-search {address}",
+      "timeout": 600
+    },
+    {
+      "name": "ldapsearch-base",
+      "services": ["^ldap$"],
+      "require_ssl": false,
+      "tags": ["default", "ldap", "safe"],
+      "priority": 2,
+      "command": "ldapsearch -x -H ldap://{address}:{port} -s base namingcontexts",
+      "timeout": 120
+    },
+
+    {
+      "name": "nmap-mysql",
+      "services": ["^mysql$"],
+      "tags": ["default", "db", "safe"],
+      "priority": 3,
+      "command": "nmap -Pn -sV -p{port} --script=mysql-info,mysql-empty-password {address}",
+      "timeout": 600,
+      "manual": ["hydra -L users.txt -P passwords.txt -s {port} mysql://{address}"]
+    },
+    {
+      "name": "nmap-mssql",
+      "services": ["^mssql$"],
+      "tags": ["default", "db", "safe"],
+      "priority": 3,
+      "command": "nmap -Pn -sV -p{port} --script=ms-sql-info,ms-sql-ntlm-info,ms-sql-empty-password {address}",
+      "timeout": 600,
+      "manual": ["impacket-mssqlclient <user>:<pass>@{address} -windows-auth"]
+    },
+    {
+      "name": "nmap-postgres",
+      "services": ["^postgres$"],
+      "tags": ["default", "db", "safe"],
+      "priority": 3,
+      "command": "nmap -Pn -sV -p{port} {address}",
+      "timeout": 600,
+      "manual": ["psql -h {address} -p {port} -U postgres"]
+    },
+    {
+      "name": "nmap-redis",
+      "services": ["^redis$"],
+      "tags": ["default", "db", "safe"],
+      "priority": 3,
+      "command": "nmap -Pn -sV -p{port} --script=redis-info {address}",
+      "timeout": 600
+    },
+    {
+      "name": "redis-cli-info",
+      "services": ["^redis$"],
+      "tags": ["default", "db", "safe"],
+      "priority": 2,
+      "command": "redis-cli -h {address} -p {port} info",
+      "timeout": 60
+    },
+    {
+      "name": "nmap-mongodb",
+      "services": ["^mongodb$"],
+      "tags": ["default", "db", "safe"],
+      "priority": 3,
+      "command": "nmap -Pn -sV -p{port} --script=mongodb-info,mongodb-databases {address}",
+      "timeout": 600
+    },
+    {
+      "name": "nmap-memcached",
+      "services": ["^memcached$"],
+      "tags": ["default", "db", "safe"],
+      "priority": 3,
+      "command": "nmap -Pn -sV -p{port} --script=memcached-info {address}",
+      "timeout": 600
+    },
+
+    {
+      "name": "nmap-rdp",
+      "services": ["^rdp$"],
+      "tags": ["default", "rdp", "safe"],
+      "priority": 3,
+      "command": "nmap -Pn -sV -p{port} --script=rdp-ntlm-info,rdp-enum-encryption {address}",
+      "timeout": 600
+    },
+    {
+      "name": "nfs-showmount",
+      "services": ["^nfs$", "^rpc$"],
+      "tags": ["default", "nfs", "safe"],
+      "priority": 2,
+      "command": "showmount -e {address}",
+      "timeout": 120,
+      "manual": ["mkdir /tmp/nfs && sudo mount -t nfs {address}:/<export> /tmp/nfs -o nolock"]
+    },
+    {
+      "name": "nmap-nfs",
+      "services": ["^nfs$", "^rpc$"],
+      "tags": ["default", "nfs", "safe"],
+      "priority": 3,
+      "command": "nmap -Pn -sV -p{port} --script=nfs-ls,nfs-showmount,nfs-statfs {address}",
+      "timeout": 600
+    },
+    {
+      "name": "rpcinfo",
+      "services": ["^rpc$"],
+      "tags": ["default", "rpc", "safe"],
+      "priority": 2,
+      "command": "rpcinfo -p {address}",
+      "timeout": 120
+    },
+    {
+      "name": "rpcclient-null",
+      "services": ["^msrpc$"],
+      "ports": [135, 139, 445],
+      "tags": ["default", "rpc", "safe"],
+      "priority": 3,
+      "command": "rpcclient -U '' -N {address} -c 'srvinfo;enumdomusers;enumdomgroups'",
+      "timeout": 120
+    },
+    {
+      "name": "smbclient-auth",
+      "description": "Authenticated share listing. Only runs with --username and --password-file.",
+      "services": ["^smb$"],
+      "needs_creds": true,
+      "tags": ["auth", "smb", "safe"],
+      "priority": 3,
+      "command": "smbclient -L //{address}/ -U {username}%{password} -W {domain}",
+      "timeout": 120
+    },
+    {
+      "name": "smbmap-auth",
+      "description": "Authenticated share permissions. Only runs with --username and --password-file.",
+      "services": ["^smb$"],
+      "needs_creds": true,
+      "tags": ["auth", "smb", "safe"],
+      "priority": 3,
+      "command": "smbmap -H {address} -u {username} -p {password} -d {domain}",
+      "timeout": 300
+    },
+    {
+      "name": "rpcclient-auth",
+      "description": "Authenticated RPC enumeration. Only runs with --username and --password-file.",
+      "services": ["^msrpc$"],
+      "ports": [135, 139, 445],
+      "needs_creds": true,
+      "tags": ["auth", "rpc", "safe"],
+      "priority": 3,
+      "command": "rpcclient -U {username}%{password} {address} -c 'srvinfo;enumdomusers;enumdomgroups'",
+      "timeout": 120
+    },
+    {
+      "name": "nmap-telnet",
+      "services": ["^telnet$"],
+      "tags": ["default", "telnet", "safe"],
+      "priority": 3,
+      "command": "nmap -Pn -sV -p{port} --script=telnet-ntlm-info,telnet-encryption {address}",
+      "timeout": 600
+    },
+    {
+      "name": "nmap-vnc",
+      "services": ["^vnc$"],
+      "tags": ["default", "vnc", "safe"],
+      "priority": 3,
+      "command": "nmap -Pn -sV -p{port} --script=vnc-info,vnc-title {address}",
+      "timeout": 600
+    },
+    {
+      "name": "nmap-ajp",
+      "services": ["^ajp$"],
+      "tags": ["default", "web", "safe"],
+      "priority": 3,
+      "command": "nmap -Pn -sV -p{port} --script=ajp-auth,ajp-headers,ajp-methods,ajp-request {address}",
+      "timeout": 600
+    },
+    {
+      "name": "rsync-list",
+      "services": ["^rsync$"],
+      "tags": ["default", "rsync", "safe"],
+      "priority": 2,
+      "command": "rsync -av --list-only rsync://{address}:{port}",
+      "timeout": 120
+    },
+    {
+      "name": "nmap-rsync",
+      "services": ["^rsync$"],
+      "tags": ["default", "rsync", "safe"],
+      "priority": 3,
+      "command": "nmap -Pn -sV -p{port} --script=rsync-list-modules {address}",
+      "timeout": 600
+    },
+    {
+      "name": "nmap-tftp",
+      "services": ["^tftp$"],
+      "proto": "udp",
+      "root": true,
+      "tags": ["default", "tftp", "safe"],
+      "priority": 3,
+      "command": "nmap -sU -Pn -p{port} --script=tftp-enum {address}",
+      "timeout": 600
+    }
+  ]
+}

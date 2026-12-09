@@ -1,0 +1,577 @@
+"""Orchestrator: discovery -> service detection -> enumeration plugins."""
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import os
+import re
+import shlex
+import signal
+import time
+from contextlib import AsyncExitStack
+from urllib.parse import urlsplit
+
+from . import fsutil
+from .config import Config, Plugin
+from .manifest import write_manifest
+from .models import Target
+from .nmapxml import parse as parse_xml
+from .report import write_index, write_reports
+from .runner import Runner
+from .targets import HOST_RE
+from .topports import compress, top_tcp_ports
+from .ui import log, sanitize
+
+MAX_AUTO_VHOSTS = 6
+
+# nmap flags that would break our own output handling / scan layout
+_DENIED_NMAP = ("-oA", "-oN", "-oX", "-oG", "-oS", "-iL", "-iR", "--resume", "--datadir",
+                "--interactive", "--top-ports", "-p", "-F", "--stylesheet", "--webxml")
+
+
+def validate_nmap_extra(value: str) -> list:
+    try:
+        toks = shlex.split(value)
+    except ValueError as exc:
+        raise ValueError(f"--nmap-extra not parseable: {exc}")
+    for tok in toks:
+        base = tok.split("=", 1)[0]
+        if base in _DENIED_NMAP or base.startswith("-p") \
+                or base[:3] in ("-oA", "-oN", "-oX", "-oG", "-oS", "-iL", "-iR"):
+            raise ValueError(f"--nmap-extra: {tok!r} conflicts with HongRecon's own nmap options")
+    return toks
+
+
+def tag_groups(values) -> list:
+    """'--tags web+safe,smb' -> [{web,safe}, {smb}]; a plugin matches if it has ALL tags of ANY group."""
+    return [frozenset(v.split("+")) for v in values]
+
+
+def is_secure(s: dict, svc: str) -> bool:
+    return s["tunnel"] == "ssl" or svc in ("https", "ldaps")
+
+
+def host_from_location(value: str, own_address: str):
+    """Hostname from a redirect Location header, or None. The value is attacker-controlled,
+    so only clean DNS names are accepted (never IPs, never our own address)."""
+    try:
+        host = urlsplit(value.strip()).hostname
+    except ValueError:
+        return None
+    if not host:
+        return None
+    host = host.lower()
+    if len(host) > 100 or host in (own_address, "localhost") or not HOST_RE.fullmatch(host):
+        return None
+    try:
+        ipaddress.ip_address(host)
+        return None
+    except ValueError:
+        return host
+
+
+_OPEN_RE = re.compile(r"^Discovered open port (\d{1,5})/(tcp|udp) on ")
+
+
+def exam_violations(plugins, banned_tools, banned_tags) -> list:
+    """Reasons the selected plugins are not allowed in --exam mode (never silently skipped)."""
+    out = []
+    for p in plugins:
+        if p.shell:
+            out.append(f"{p.name}: shell plugins are not allowed in exam mode")
+            continue
+        binary = os.path.basename(p.tokens[0]) if p.tokens else ""
+        if binary in banned_tools:
+            out.append(f"{p.name}: '{binary}' is on the exam-mode banned tool list")
+        bad = sorted(p.tags & banned_tags)
+        if bad:
+            out.append(f"{p.name}: tag(s) {', '.join(bad)} are banned in exam mode")
+    return out
+
+
+def host_header(host: str, port: int) -> str:
+    return f"Host: {host}" if port in (80, 443) else f"Host: {host}:{port}"
+
+
+class Recon:
+    def __init__(self, opts, cfg: Config, privs):
+        self.opts = opts
+        self.cfg = cfg
+        self.privs = privs
+        self.runner = Runner(opts, privs)
+        self.plugins = [p for p in cfg.plugins if self._selected(p)]
+        self.syn = "-sT" if (opts.proxychains or not privs.is_root) else "-sS"
+        self.creds = {"username": opts.username, "password": opts.password,
+                      "domain": opts.domain or "WORKGROUP"}
+        self.secrets = (opts.password,) if opts.password else ()
+        self.targets: list = []
+        self._signalled = False
+        self._glimits = {}       # plugin -> global instance semaphore
+        self._tlimits = {}       # (target, plugin) -> per-target instance semaphore
+        self._hint_logged = set()
+        # explicit top-N list: quick scan uses it, the full scan excludes exactly the same ports
+        ports = None if opts.custom_ports else top_tcp_ports(opts.top_ports)
+        self.quick_spec = compress(ports) if ports else None
+
+    # ---- selection / preflight -------------------------------------------
+    def _selected(self, p: Plugin) -> bool:
+        o = self.opts
+        if o.only:
+            return p.name in o.only
+        if not p.enabled:
+            return False
+        if o.tags and not any(g <= p.tags for g in tag_groups(o.tags)):
+            return False
+        if o.exclude_tags and any(g <= p.tags for g in tag_groups(o.exclude_tags)):
+            return False
+        return True
+
+    def _triggered(self, p: Plugin) -> bool:
+        """Finding-triggered plugins only run after a matching finding (unless named with --only)."""
+        return bool(p.triggered_by) and p.name not in self.opts.only
+
+    def preflight(self) -> int:
+        """Warn about missing tools / wordlists before the scan, not mid-scan."""
+        problems = 0
+        if self.runner.which("nmap") is None:
+            log("err", "preflight", "nmap is required but not installed")
+            problems += 1
+        if self.opts.proxychains and self.runner.which("proxychains4") is None:
+            log("err", "preflight", "--proxychains needs proxychains4 (sudo apt install proxychains4)")
+            problems += 1
+        if self.opts.vhost_discovery and self.runner.which("curl") is None:
+            log("warn", "preflight", "curl missing: redirect/vhost discovery disabled")
+            problems += 1
+        by_bin = {}
+        for p in self.plugins:
+            if p.command and not p.shell and p.tokens:
+                if self.runner.which(p.tokens[0]) is None:
+                    by_bin.setdefault(p.tokens[0], []).append(p.name)
+            for wl in p.wordlists:
+                if not self.cfg.wordlist_exists.get(wl, False):
+                    log("warn", "preflight", f"plugin {p.name}: wordlist '{wl}' not found "
+                                             f"({self.cfg.wordlists.get(wl)}); use --wordlist {wl}=PATH")
+                    problems += 1
+        for b, names in sorted(by_bin.items()):
+            log("warn", "preflight", f"'{b}' not installed -> plugins skipped: {', '.join(names)}")
+            problems += 1
+        if not self.privs.is_root and not self.opts.proxychains:
+            log("warn", "preflight", "not root: TCP connect scans only, UDP skipped (use sudo)")
+        elif self.privs.is_root and not self.privs.can_drop:
+            log("warn", "preflight", "running as real root with no SUDO_UID: ALL tools will run as "
+                                     "root. Prefer `sudo` from a normal user.")
+        if self.opts.proxychains:
+            log("info", "preflight", "proxychains mode: TCP connect scans, UDP skipped, tools run via proxychains4")
+        if self.secrets:
+            log("info", "preflight", "credentials supplied: authenticated plugins enabled; "
+                                     "note the password is visible in the process list while tools run")
+        log("info", "preflight", f"{len(self.plugins)} plugin(s) active, {problems} issue(s)")
+        return problems
+
+    def exam_violations(self) -> list:
+        return exam_violations(self.plugins, self.cfg.exam_banned_tools, self.cfg.exam_banned_tags)
+
+    # ---- task plumbing ----------------------------------------------------
+    def spawn(self, t: Target, coro) -> None:
+        async def wrapper():
+            try:
+                await coro
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                log("err", t.address, f"task failed: {exc!r}")
+
+        task = asyncio.create_task(wrapper())
+        t.tasks.add(task)
+        task.add_done_callback(t.tasks.discard)
+
+    async def wait_all(self, t: Target) -> None:
+        try:
+            while t.tasks:
+                await asyncio.wait(set(t.tasks))
+        except asyncio.CancelledError:
+            for task in list(t.tasks):
+                task.cancel()
+            raise
+
+    async def heartbeat(self) -> None:
+        while True:
+            await asyncio.sleep(self.opts.heartbeat)
+            if self.runner.running:
+                now = time.monotonic()
+                items = ", ".join(f"{a}:{n} ({int(now - s)}s)"
+                                  for a, n, s in self.runner.running.values())
+                log("info", "heartbeat", f"{len(self.runner.running)} running: {items}")
+
+    def print_status(self) -> None:
+        """Ctrl+\\ (SIGQUIT) or `kill -USR1 <pid>`: show a status table without stopping anything."""
+        now = time.monotonic()
+        log("info", "status", "=" * 44)
+        for t in self.targets:
+            running = [(n, int(now - st)) for a, n, st in self.runner.running.values() if a == t.address]
+            log("info", t.address, f"{len(t.services)} service(s), {len(t.findings)} finding(s), "
+                                   f"{len(t.vhosts)} vhost(s), {len(running)} running, {len(t.tasks)} task(s) open")
+            for n, secs in running:
+                log("info", t.address, f"   running {n} ({secs}s)")
+
+    # ---- findings and triggers -------------------------------------------
+    def matcher(self, t: Target, source: str, key=None):
+        patterns = self.cfg.patterns
+
+        def check(line: str) -> None:
+            for p in patterns:
+                if p.regex.search(line):
+                    text = sanitize(line, 300)
+                    if t.add_finding(source, p.description, text):
+                        log("find", t.address, f"{p.description} ({source}): {text}")
+                    if key is not None:
+                        self.on_finding(t, p.description, key)
+        return check
+
+    def on_finding(self, t: Target, description: str, key) -> None:
+        """Launch plugins that declared `triggered_by` this finding, for this service only."""
+        if not self.opts.triggers:
+            return
+        for p in self.plugins:
+            if description not in p.triggered_by or not self._triggered(p):
+                continue
+            tk = (p.name, key[0], key[1])
+            if tk in t.triggered:
+                continue
+            entry = next((x for x in t.services if (x["proto"], x["port"]) == key), None)
+            if entry is None or not self.matches(p, entry, entry["service"]):
+                continue
+            t.triggered.add(tk)
+            log("info", t.address, f"trigger '{description}' -> {p.name} on {key[0]}/{key[1]}")
+            self.spawn(t, self.run_plugin(t, p, entry, entry["service"]))
+
+    # ---- nmap -------------------------------------------------------------
+    def _nmap_common(self, t: Target) -> list:
+        args = ["-Pn", f"-T{self.opts.timing}"]
+        if t.is_ip:
+            args.append("-n")           # no reverse DNS: faster
+        return args + self.opts.nmap_extra
+
+    def _stream_matcher(self, t: Target, parent: str, proto: str, base):
+        """Start a detail scan for ports as nmap announces them (`-v`), instead of waiting for
+        the whole `-p-` scan. Ports are batched for 3 seconds to avoid one scan per port."""
+        pending, state = set(), {"armed": False, "n": 0}
+
+        async def flush():
+            await asyncio.sleep(3)
+            ports = sorted(pending)
+            pending.clear()
+            state["armed"] = False
+            if ports:
+                state["n"] += 1
+                await self.detail(t, proto, ports, f"{parent}_live{state['n']}")
+
+        def check(line: str) -> None:
+            base(line)
+            m = _OPEN_RE.match(line)
+            if not m or m.group(2) != proto:
+                return
+            port = int(m.group(1))
+            if 1 <= port <= 65535 and (proto, port) not in t.seen:
+                t.seen.add((proto, port))
+                pending.add(port)
+                if not state["armed"]:
+                    state["armed"] = True
+                    self.spawn(t, flush())
+        return check
+
+    async def discover(self, t, name, scan_args, proto, allow_filtered=False, prio=0, stream=False):
+        xml = t.scandir / f"{name}.xml"
+        argv = ["nmap", *scan_args, "-oX", str(xml), t.address]
+        matcher = self.matcher(t, name)
+        if stream:
+            matcher = self._stream_matcher(t, name, proto, matcher)
+        res = await self.runner.run(t, name, argv, priv=True, pool="port", prio=prio,
+                                    matcher=matcher)
+        t.results.append(res)
+        ports = parse_xml(xml, proto, allow_filtered)
+        new = sorted({p["port"] for p in ports if (proto, p["port"]) not in t.seen})
+        for p in new:
+            t.seen.add((proto, p))
+        if new:
+            log("ok", t.address, f"{name}: open {proto} ports: {','.join(map(str, new))}")
+            self.spawn(t, self.detail(t, proto, new, name))
+        else:
+            log("info", t.address, f"{name}: no new open {proto} ports")
+
+    async def detail(self, t, proto, ports, parent):
+        name = f"{parent}_detail"
+        xml = t.scandir / f"{name}.xml"
+        scan = "-sU" if proto == "udp" else self.syn
+        argv = ["nmap", scan, *self._nmap_common(t), "-sV", "-sC",
+                "-p", ",".join(map(str, ports)), "-oX", str(xml), t.address]
+        res = await self.runner.run(t, name, argv, priv=True, prio=0,
+                                    matcher=self.matcher(t, name))
+        t.results.append(res)
+        services = parse_xml(xml, proto)
+        if not services:   # detail scan failed: still run port-based plugins
+            services = [{"proto": proto, "port": p, "name": "", "tunnel": "",
+                         "product": "", "version": ""} for p in ports]
+        self.dispatch(t, services)
+
+    # ---- enumeration ------------------------------------------------------
+    def normalize(self, s: dict) -> str:
+        name = self.cfg.aliases.get(s["name"], s["name"])
+        if not name or name in ("unknown", "tcpwrapped"):
+            name = self.cfg.port_hints.get(f"{s['proto']}/{s['port']}", name or "unknown")
+        if name == "http" and s["tunnel"] == "ssl":
+            name = "https"
+        return name or "unknown"
+
+    @staticmethod
+    def matches(p: Plugin, s: dict, svc: str) -> bool:
+        if p.proto and p.proto != s["proto"]:
+            return False
+        if p.ports and s["port"] not in p.ports:
+            return False
+        secure = is_secure(s, svc)
+        if p.require_ssl is True and not secure:
+            return False
+        if p.require_ssl is False and secure:
+            return False
+        if p.negative_services and any(re.search(rx, svc) for rx in p.negative_services):
+            return False
+        if p.services and not any(re.search(rx, svc) for rx in p.services):
+            return False
+        return True
+
+    def dispatch(self, t: Target, services: list) -> None:
+        for s in services:
+            key = (s["proto"], s["port"])
+            if key in t.dispatched:
+                continue
+            t.dispatched.add(key)
+            svc = self.normalize(s)
+            t.services.append({**s, "service": svc})
+            log("ok", t.address, f"{s['proto']}/{s['port']} -> {svc} {s['product']} {s['version']}".rstrip())
+            web = svc in ("http", "https")
+            if web:
+                t.web_services.append((s, svc))
+                if self.opts.vhost_discovery:
+                    self.spawn(t, self.probe_redirect(t, s, svc))
+            for p in self.plugins:
+                if self._triggered(p) or not self.matches(p, s, svc):
+                    continue
+                self.spawn(t, self.run_plugin(t, p, s, svc))
+                if web and p.vhosts:
+                    for host in sorted(t.vhosts):
+                        self.spawn(t, self.run_plugin(t, p, s, svc, host=host))
+
+    # ---- virtual hosts ----------------------------------------------------
+    def add_vhost(self, t: Target, host: str, user: bool = False) -> None:
+        if host in t.vhosts or (not user and len(t.vhosts) >= MAX_AUTO_VHOSTS):
+            return
+        t.vhosts.add(host)
+        log("ok", t.address, f"virtual host: {host} (sent as Host header, no DNS or /etc/hosts change)")
+        for s, svc in t.web_services:
+            for p in self.plugins:
+                if p.vhosts and not self._triggered(p) and self.matches(p, s, svc):
+                    self.spawn(t, self.run_plugin(t, p, s, svc, host=host))
+
+    async def probe_redirect(self, t: Target, s: dict, svc: str) -> None:
+        """One request per web service; a redirect to a hostname reveals the virtual host name."""
+        name = f"{s['proto']}_{s['port']}_redirect-probe"
+        scheme = "https" if is_secure(s, svc) else "http"
+        argv = ["curl", "-sk", "-m", "15", "-o", "/dev/null", "-D", "-",
+                f"{scheme}://{t.address}:{s['port']}/"]
+        res = await self.runner.run(t, name, argv, prio=1, timeout=60)
+        t.results.append(res)
+        try:
+            text = (t.scandir / f"{name}.txt").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return
+        for m in re.finditer(r"(?im)^location:[ \t]*(\S+)", text):
+            host = host_from_location(m.group(1), t.address)
+            if host:
+                self.add_vhost(t, host)
+
+    # ---- plugin execution -------------------------------------------------
+    def _limits(self, t: Target, p: Plugin) -> list:
+        sems = []
+        if p.max_global_instances:
+            sems.append(self._glimits.setdefault(p.name, asyncio.Semaphore(p.max_global_instances)))
+        if p.max_target_instances:
+            sems.append(self._tlimits.setdefault((t.address, p.name),
+                                                 asyncio.Semaphore(p.max_target_instances)))
+        return sems
+
+    def _hint_once(self, key: str, message: str) -> None:
+        if key not in self._hint_logged:
+            self._hint_logged.add(key)
+            log("info", "plugins", message)
+
+    async def run_plugin(self, t: Target, p: Plugin, s: dict, svc: str, host=None) -> None:
+        proto, port = s["proto"], s["port"]
+        vhost = host is not None
+        host = host or t.address
+        name = f"{proto}_{port}_{p.name}"
+        if vhost:
+            name += "_vh-" + re.sub(r"[^a-z0-9.-]", "_", host)
+
+        values = {o.name: o.default for o in p.options}
+        values.update(self.opts.plugin_options.get(p.name, {}))
+        missing = [n for n in p.requires if not values.get(n)]
+        if missing:
+            self._hint_once(f"req:{p.name}", f"{p.name}: skipped (set "
+                            + ", ".join(f"--{p.name}.{m}" for m in missing) + " to enable)")
+            return
+        if p.needs_creds and not (self.creds["username"] and self.creds["password"]):
+            self._hint_once(f"cred:{p.name}", f"{p.name}: skipped (needs --username and --password-file)")
+            return
+
+        ctx = {
+            "address": t.address, "port": str(port), "proto": proto, "service": svc,
+            "scheme": "https" if is_secure(s, svc) else "http",
+            "scandir": str(t.scandir), "outdir": str(t.dir), "loot": str(t.loot),
+            "prefix": str(t.scandir / name), "name": name,
+            "product": s["product"], "version": s["version"],
+            "threads": str(self.opts.threads),
+            "host": host, "hosthdr": host_header(host, port),
+            "username": self.creds["username"] or "", "password": self.creds["password"] or "",
+            "domain": self.creds["domain"],
+        }
+        ctx.update({f"wl_{k}": v for k, v in self.cfg.wordlists.items()})
+        ctx.update({f"opt_{k}": v for k, v in values.items()})
+
+        if not vhost:   # manual suggestions (display only); never contain the real password
+            shown = {**ctx, "password": "<password>"}
+            quoted = {k: (v if k == "password" else shlex.quote(v)) for k, v in shown.items()}
+            for m in p.manual:
+                t.manual.append((p.name, f"{proto}/{port}", m.format_map(quoted)))
+        if not p.command:
+            return
+
+        matcher = self.matcher(t, name, (proto, port)) if p.scan_output else None
+        common = dict(timeout=p.timeout, heavy=p.heavy, priv=p.root, matcher=matcher,
+                      prio=p.priority, secrets=self.secrets)
+        async with AsyncExitStack() as stack:
+            for sem in self._limits(t, p):
+                await stack.enter_async_context(sem)
+            if p.shell:
+                quoted_all = {k: shlex.quote(v) for k, v in ctx.items()}
+                res = await self.runner.run(t, name, [], shell_cmd=p.command.format_map(quoted_all), **common)
+            else:
+                # each template token is formatted separately: a value can never
+                # become more than one argv element (no word splitting / injection)
+                argv = [tok.format_map(ctx) for tok in p.tokens]
+                res = await self.runner.run(t, name, argv, **common)
+        t.results.append(res)
+
+    # ---- per-target -------------------------------------------------------
+    async def scan_target(self, t: Target) -> None:
+        o = self.opts
+        log("info", t.address, f"starting (output: {t.dir})")
+
+        for h in sorted(set(o.hostnames.get("*", ())) | set(o.hostnames.get(t.address, ()))):
+            self.add_vhost(t, h, user=True)       # user-supplied names: registered before services appear
+
+        if o.force_services:
+            log("info", t.address, "--force-services: skipping port scans")
+            self.dispatch(t, [dict(s) for s in o.force_services])
+            await self.wait_all(t)
+            log("ok", t.address, "scan complete")
+            return
+
+        common = self._nmap_common(t)
+        udp_allowed = not o.no_udp and not o.proxychains and (self.privs.is_root or o.dry_run)
+        if o.custom_ports:
+            if o.tcp_ports:
+                self.spawn(t, self.discover(
+                    t, "tcp_ports", [self.syn, *common, "-p", o.tcp_ports, "--open"], "tcp", prio=0))
+            if o.udp_ports_list and udp_allowed:
+                self.spawn(t, self.discover(
+                    t, "udp_ports", ["-sU", *common, "-p", o.udp_ports_list, "--open",
+                                     "--max-retries", "2"], "udp", allow_filtered=True, prio=1))
+            elif o.udp_ports_list:
+                log("warn", t.address, "UDP ports requested but UDP needs root (and no proxychains) - skipped")
+        else:
+            if self.quick_spec:
+                quick = [self.syn, *common, "-p", self.quick_spec, "--open"]
+            else:   # nmap-services not found: fall back to nmap's own top-N, no exclusion possible
+                quick = [self.syn, *common, "--top-ports", str(o.top_ports), "--open"]
+            self.spawn(t, self.discover(t, "tcp_quick", quick, "tcp", prio=0))
+            if not o.no_full:
+                full = [self.syn, *common, "-p-", "--open", "-v", "--max-retries", "2"]
+                if self.quick_spec:
+                    full += ["--exclude-ports", self.quick_spec]   # never repeat the quick scan
+                if o.min_rate:
+                    full += ["--min-rate", str(o.min_rate)]
+                self.spawn(t, self.discover(t, "tcp_full", full, "tcp", prio=1, stream=True))
+            if udp_allowed:
+                self.spawn(t, self.discover(
+                    t, "udp_top",
+                    ["-sU", *common, "--top-ports", str(o.udp_ports), "--open", "--max-retries", "2"],
+                    "udp", allow_filtered=True, prio=2))
+            elif not o.no_udp:
+                log("warn", t.address, "UDP scan needs root and no proxychains - skipped (or use --no-udp)")
+        await self.wait_all(t)
+        log("ok", t.address, "scan complete")
+
+    # ---- everything -------------------------------------------------------
+    def _on_signal(self, task) -> None:
+        if not self._signalled:
+            self._signalled = True
+            log("warn", "main", "interrupt received - stopping tools and writing partial reports")
+            task.cancel()
+
+    async def run(self, targets: list, base) -> int:
+        self.targets = targets
+        loop = asyncio.get_running_loop()
+        main = asyncio.current_task()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            loop.add_signal_handler(sig, self._on_signal, main)
+        for sig in (signal.SIGQUIT, signal.SIGUSR1):
+            loop.add_signal_handler(sig, self.print_status)
+        hb = asyncio.create_task(self.heartbeat())
+        tsem = asyncio.Semaphore(self.opts.max_targets)
+        target_limit = self.opts.target_timeout * 60 if self.opts.target_timeout else None
+        global_limit = self.opts.global_timeout * 60 if self.opts.global_timeout else None
+
+        async def worker(t):
+            async with tsem:
+                try:
+                    await asyncio.wait_for(self.scan_target(t), target_limit)
+                except asyncio.TimeoutError:
+                    log("warn", t.address, f"--target-timeout ({self.opts.target_timeout} min) "
+                                           f"reached - stopped this target, partial results kept")
+
+        rc = 0
+        try:
+            results = await asyncio.wait_for(
+                asyncio.gather(*(worker(t) for t in targets), return_exceptions=True), global_limit)
+            for t, r in zip(targets, results):
+                if isinstance(r, Exception) and not isinstance(r, asyncio.CancelledError):
+                    log("err", t.address, f"scan failed: {r!r}")
+        except asyncio.TimeoutError:
+            log("warn", "main", f"--global-timeout ({self.opts.global_timeout} min) reached - stopping")
+            rc = 124
+        except asyncio.CancelledError:
+            rc = 130
+        finally:
+            hb.cancel()
+            self.runner.kill_all()
+            for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGQUIT, signal.SIGUSR1):
+                loop.remove_signal_handler(sig)
+            for t in targets:
+                write_reports(t, cherrytree=self.opts.cherrytree)
+            write_index(base, targets)
+            for t in targets:
+                write_manifest(t.dir)
+            fsutil.chown_tree(base)
+        self.print_summary(targets)
+        return rc
+
+    def print_summary(self, targets: list) -> None:
+        log("info", "summary", "=" * 50)
+        for t in targets:
+            ports = ", ".join(f"{s['port']}/{s['proto']}({s['service']})"
+                              for s in sorted(t.services, key=lambda x: (x["proto"], x["port"])))
+            log("ok", t.address, ports or "no open ports found")
+            log("info", t.address, f"{len(t.findings)} finding(s); report: {t.reportdir / 'index.html'}")
+        if self.runner.missing:
+            log("warn", "summary", "missing tools: " + ", ".join(sorted(self.runner.missing)))

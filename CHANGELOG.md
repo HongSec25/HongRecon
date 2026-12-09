@@ -1,0 +1,47 @@
+# Changelog
+
+## 2.3.0
+Performance
+- Detail scans start from nmap's "Discovered open port" lines during `-p-`, so late ports are
+  enumerated while the full scan is still running.
+- The quick scan uses an explicit top-N port list and the full scan excludes exactly that list.
+- `--max-per-target` caps concurrent commands against one host (protects fragile boxes).
+- `--timing` sets the nmap `-T` template.
+- Profiles (`--profile gentle|ctf|thorough`), defined in the config; explicit flags still win.
+
+Security
+- whatweb no longer follows redirects (it could leave the target and scan other sites).
+- Disk-space guard (`--min-free-mb`) and a size limit for files tools write themselves
+  (`--max-file-mb`, via `prlimit`).
+- Commands run as root are refused if the binary is not root-owned or is world-writable.
+- Passwords are also masked inside tool output files, including when split across read chunks.
+- Evidence manifest (`report/manifest.sha256`) and `--verify <target dir>`.
+- `--exam` mode: refuses banned tools/tags and shell plugins, and requires `--scope`.
+
+## 2.2.0
+- Finding-triggered plugins (`triggered_by`): wpscan and joomscan start only after the CMS is detected.
+- Virtual hosts: `--hostname`, automatic redirect probing, web plugins re-run per hostname through the
+  Host header. No DNS lookups and no `/etc/hosts` changes.
+- HTML report per target (`report/index.html`) and a top-level `results/index.html` + `summary.json`.
+- Diff against the previous run (`summary.prev.json`, "Changes since previous run" section).
+- Status table on demand: Ctrl+\ or `kill -USR1 <pid>`.
+- Credentials for authenticated plugins: `--username`, `--password-file`, `--domain`; the password is
+  masked in every log, report and console line.
+- `--proxychains` (every tool through proxychains4, TCP connect scans only).
+- `--cherrytree` export (`report/cherrytree.ctd`).
+
+## 2.1.0
+- Custom ports (`-p`), `--force-services`, `--target-timeout`, `--global-timeout`.
+- Separate port-scan pool (`-mp`) and priority scheduling.
+- Plugin options (`--<plugin>.<option>`), `requires`, `negative_services`, `require_ssl`,
+  per-plugin instance limits, `root` flag, tag groups (`web+safe,smb`).
+- Config layering (`user.json`, `--add-plugins-dir`), `--wordlist` override.
+- About 15 new plugins; alternative dir busters (gobuster, ffuf, dirsearch) and wpscan, off by default.
+- Project restructured: packaged config, `scripts/`, `docs/`, `tests/`, CI.
+
+## 2.0.0
+- Package rewrite: strict config validation, scope guards, privilege dropping,
+  sanitised output, bounded process execution, `--resume`, `--check`.
+
+## 1.0.0
+- Initial single-file version.

@@ -1,0 +1,123 @@
+# Plugins and configuration
+
+Plugins are JSON, not code. The shipped set is `hongrecon/data/plugins.json`.
+
+## Config layers
+
+Later layers override earlier ones; a plugin with the same `name` is **replaced**.
+
+1. `hongrecon/data/plugins.json` (shipped)
+2. `~/.config/hongrecon/user.json` (optional, your personal tweaks)
+3. every `*.json` in each `--add-plugins-dir DIR`
+
+All layers go through the same validation. `--check` lists the layers that were loaded.
+
+## Plugin example
+
+```json
+{
+  "name": "my-check",
+  "services": ["^https?$"],
+  "negative_services": ["^http-rpc"],
+  "ports": [8080],
+  "proto": "tcp",
+  "require_ssl": false,
+  "tags": ["web", "safe"],
+  "enabled": true,
+  "priority": 5,
+  "heavy": false,
+  "root": false,
+  "scan_output": true,
+  "max_target_instances": 1,
+  "max_global_instances": 4,
+  "options": {
+    "path": {"type": "str", "default": "/admin", "help": "path to request"},
+    "depth": {"type": "int", "default": 2, "min": 1, "max": 10},
+    "mode":  {"type": "choice", "choices": ["fast", "slow"], "default": "fast"}
+  },
+  "requires": ["path"],
+  "command": "curl -sk {scheme}://{address}:{port}{opt_path}",
+  "timeout": 120,
+  "manual": ["hydra ... {address}"]
+}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `services` / `negative_services` | regexes on the normalised service name; one `services` match required, no `negative_services` match |
+| `ports`, `proto` | restrict to ports / protocol (all given conditions must match) |
+| `require_ssl` | `true` only TLS-wrapped services, `false` only plain ones |
+| `priority` | 0 runs first, 9 last when slots are scarce |
+| `heavy` | counts against `--max-heavy` (large brute forcers) |
+| `root` | needs raw sockets; runs as root (only when started via sudo) |
+| `scan_output` | `false` skips pattern matching for very chatty tools |
+| `max_target_instances` / `max_global_instances` | cap concurrent copies per target / overall |
+| `options` | become `--<plugin>.<option>` flags, available as `{opt_<name>}` |
+| `requires` | option names that must be non-empty, otherwise the plugin is skipped with a hint |
+| `manual` | commands written to `manual_commands.md`, never executed |
+| `triggered_by` | pattern descriptions; the plugin runs only after such a finding on that service (see below) |
+| `vhosts` | re-run once per virtual host, using `{host}` / `{hosthdr}` (see below) |
+| `needs_creds` | only runs when `--username` and `--password-file` are given |
+
+Placeholders: `{address} {port} {proto} {service} {scheme} {scandir} {outdir} {loot} {prefix}
+{name} {product} {version} {threads} {host} {hosthdr} {username} {password} {domain}
+{wl_<wordlist>} {opt_<option>}`. Anything else is a config error.
+
+## Profiles
+
+Named bundles of CLI defaults under `"profiles"` in the config. Flags you type still override them.
+
+```json
+"profiles": {
+  "gentle": {"max_scans": 3, "max_per_target": 2, "timing": 2, "no_udp": true, "exclude_tags": ["dirbuster", "slow"]}
+}
+```
+
+Allowed settings: `max_scans max_port_scans max_targets max_per_target max_heavy min_rate timeout
+top_ports udp_ports timing threads` (integers in range), `no_udp no_full` (booleans), `tags
+exclude_tags` (lists). Anything else is a config error. Shipped: `gentle`, `ctf`, `thorough`.
+
+## Exam mode
+
+`--exam` refuses to start when a selected plugin uses a banned tool or tag, or is a shell plugin,
+and it requires `--scope`. Defaults are conservative; override them in the config and check your
+own exam guide:
+
+```json
+"exam": {"banned_tools": ["msfconsole", "sqlmap"], "banned_tags": ["exploit", "bruteforce"]}
+```
+
+## Finding-triggered plugins
+
+A plugin with `"triggered_by": ["WordPress detected"]` is skipped during normal dispatch. When any
+tool output on a service matches the pattern with that description, the plugin starts for that one
+service (once). Shipped examples: `wpscan`, `joomscan`. `--only wpscan` runs it everywhere instead;
+`--no-triggers` disables triggering and keeps those plugins from running.
+
+## Virtual hosts
+
+- `--hostname box.htb` (or `IP=box.htb`) registers a name by hand.
+- Each web service gets one extra request; a redirect to a hostname registers that name too
+  (at most 6 per target, clean DNS names only, never IPs).
+- Plugins with `"vhosts": true` run once more per name. The name goes in the `Host` header
+  (`-H {hosthdr}`) while the connection still goes to the target IP, so there is no DNS lookup and
+  no `/etc/hosts` change. `{host}` is the bare name; for normal runs it equals `{address}`.
+
+## Credentials
+
+`--username`, `--password-file` and `--domain` fill `{username}`, `{password}` and `{domain}`.
+Plugins using them should set `"needs_creds": true`. The password is masked as `****` in
+`commands.log`, the console, reports and `summary.json`, and shown as `<password>` in suggested
+commands. It is still visible in the process list while a tool runs. Nothing is ever brute-forced.
+
+## Tag selection
+
+`--tags` takes groups: a plugin runs if it has **all** tags of **any** group.
+`--tags web+safe,smb` means (web AND safe) OR smb. `--exclude-tags` uses the same syntax.
+
+## Scheduling
+
+- Port scans have their own pool (`-mp`, default 5) so they never starve enumeration (`-m`, default 10).
+- Inside each pool the lowest priority number goes first (quick `curl` checks before `nikto`).
+- Quick TCP, then the `-sV -sC` detail scan, then plugins start while the full `-p-` scan is still running.
+- `--target-timeout` stops one slow target without ending the run; partial results are kept.

@@ -1,0 +1,147 @@
+import asyncio
+import json
+import xml.etree.ElementTree as ET
+from types import SimpleNamespace
+
+import pytest
+
+from hongrecon.config import ConfigError, load
+from hongrecon.models import Target
+from hongrecon.privs import Privs
+from hongrecon.report import compute_changes, write_index, write_reports
+from hongrecon.runner import Result, Runner
+from hongrecon.scanner import host_from_location, host_header
+
+
+# ---- virtual host discovery ------------------------------------------------
+@pytest.mark.parametrize("location,expected", [
+    ("http://box.htb/login", "box.htb"),
+    ("https://Portal.Example.COM:8443/", "portal.example.com"),
+    ("/relative/path", None),
+    ("http://10.10.10.5/", None),          # IPs are never vhosts
+    ("http://localhost/", None),
+    ("http://10.0.0.5/", None),
+    ("http://bad_host/", None),            # underscore: not a valid hostname
+    ("http://evil.com\x00.box.htb/", None),
+    ("javascript:alert(1)", None),
+])
+def test_host_from_location(location, expected):
+    assert host_from_location(location, "10.10.10.5") == expected
+
+
+def test_own_address_is_not_a_vhost():
+    assert host_from_location("http://target.htb/", "target.htb") is None
+
+
+def test_host_header_includes_nondefault_port():
+    assert host_header("box.htb", 80) == "Host: box.htb"
+    assert host_header("box.htb", 443) == "Host: box.htb"
+    assert host_header("box.htb", 8080) == "Host: box.htb:8080"
+
+
+# ---- config: triggers and creds ---------------------------------------------
+def write(tmp_path, data, name="p.json"):
+    path = tmp_path / name
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+def test_triggered_by_must_reference_defined_pattern(tmp_path):
+    plugin = {"name": "x", "services": ["^http$"], "command": "curl {address}", "triggered_by": ["Nope"]}
+    with pytest.raises(ConfigError):
+        load(write(tmp_path, {"plugins": [plugin]}))
+    data = {"patterns": [{"description": "Nope", "regex": "nope"}], "plugins": [plugin]}
+    assert load(write(tmp_path, data, "ok.json")).plugins[0].triggered_by == ("Nope",)
+
+
+def test_credential_and_host_placeholders_allowed(tmp_path):
+    plugin = {"name": "x", "services": ["^smb$"], "needs_creds": True,
+              "command": "tool -u {username}%{password} -d {domain} -H {hosthdr} {host}"}
+    assert load(write(tmp_path, {"plugins": [plugin]})).plugins[0].needs_creds
+
+
+# ---- password masking --------------------------------------------------------
+def test_password_never_reaches_logs(tmp_path):
+    opts = SimpleNamespace(max_scans=1, max_port_scans=1, max_heavy=1, timeout=10, dry_run=True,
+                           resume=False, proxychains=False, max_output_mb=1)
+
+    async def scenario():
+        runner = Runner(opts, Privs(False, 1000, 1000, str(tmp_path)))
+        t = Target("10.0.0.1", tmp_path)
+        res = await runner.run(t, "auth", ["smbclient", "-U", "bob%S3cret!pw", "//x/"], secrets=("S3cret!pw",))
+        return t, res
+
+    t, res = asyncio.run(scenario())
+    assert "S3cret" not in res.cmd and "****" in res.cmd
+    assert "S3cret" not in (t.dir / "commands.log").read_text(encoding="utf-8")
+
+
+def test_proxychains_prefix_is_shown(tmp_path):
+    opts = SimpleNamespace(max_scans=1, max_port_scans=1, max_heavy=1, timeout=10, dry_run=True,
+                           resume=False, proxychains=True, max_output_mb=1)
+
+    async def scenario():
+        runner = Runner(opts, Privs(False, 1000, 1000, str(tmp_path)))
+        return await runner.run(Target("10.0.0.1", tmp_path), "x", ["curl", "http://a/"])
+
+    assert asyncio.run(scenario()).cmd.startswith("proxychains4 -q curl")
+
+
+# ---- reports ------------------------------------------------------------------
+def make_target(tmp_path):
+    t = Target("10.0.0.1", tmp_path)
+    t.services.append({"proto": "tcp", "port": 80, "name": "http", "tunnel": "", "product": "Apache",
+                       "version": "2.4", "service": "http"})
+    t.results.append(Result("tcp_80_whatweb", 0, 3.0, "whatweb http://10.0.0.1", "ok"))
+    (t.scandir / "tcp_80_whatweb.txt").write_text("Apache[2.4]\n", encoding="utf-8")
+    return t
+
+
+def test_html_report_escapes_hostile_text(tmp_path):
+    t = make_target(tmp_path)
+    t.add_finding("tcp_80_whatweb", "Directory listing enabled", "<script>alert(1)</script><img src=x onerror=1>")
+    write_reports(t)
+    page = (t.reportdir / "index.html").read_text(encoding="utf-8")
+    assert "&lt;script&gt;alert(1)" in page
+    assert "<script>alert(1)" not in page and "<img src=x" not in page
+    assert "Content-Security-Policy" in page
+
+
+def test_index_and_aggregate_json(tmp_path):
+    t = make_target(tmp_path)
+    write_reports(t)
+    write_index(tmp_path, [t])
+    assert "10.0.0.1/report/index.html" in (tmp_path / "index.html").read_text(encoding="utf-8")
+    assert json.loads((tmp_path / "summary.json").read_text(encoding="utf-8"))[0]["target"] == "10.0.0.1"
+
+
+def test_diff_against_previous_run(tmp_path):
+    t = make_target(tmp_path)
+    write_reports(t)                      # first run: nothing to compare with
+    assert "Changes since previous run" not in (t.reportdir / "summary.md").read_text(encoding="utf-8")
+
+    t.services.append({"proto": "tcp", "port": 22, "name": "ssh", "tunnel": "", "product": "",
+                       "version": "", "service": "ssh"})
+    t.add_finding("x", "Anonymous FTP login allowed", "Anonymous FTP login allowed")
+    write_reports(t)                      # second run
+    md = (t.reportdir / "summary.md").read_text(encoding="utf-8")
+    assert "Changes since previous run" in md and "new service: 22/tcp" in md
+    assert (t.reportdir / "summary.prev.json").exists()
+
+
+def test_compute_changes_detects_missing_service():
+    prev = {"services": [{"proto": "tcp", "port": 80, "service": "http"}], "findings": []}
+    changes = compute_changes(prev, [], [])
+    assert changes["missing_services"] == [("tcp", 80, "http")]
+    assert compute_changes(None, [], []) is None
+
+
+def test_cherrytree_export_is_valid_xml(tmp_path):
+    t = make_target(tmp_path)
+    t.add_finding("x", "d", "text with \x0b control char")
+    t.manual.append(("p", "tcp/80", "hydra -L u -P p"))
+    write_reports(t, cherrytree=True)
+    root = ET.parse(t.reportdir / "cherrytree.ctd").getroot()
+    assert root.tag == "cherrytree"
+    names = [n.get("name") for n in root.iter("node")]
+    assert "Findings" in names and "Services" in names and "80/tcp http" in names
