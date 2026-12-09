@@ -105,7 +105,7 @@
     {"description": "security.txt present", "severity": "info", "regex": "(?i)^Contact:\\s*\\S+"},
     {"description": "Sensitive file reachable", "severity": "high", "regex": "(?i)\\b200\\b.*/(\\.git\\b|\\.env\\b|\\.htpasswd|\\.svn\\b|id_rsa|web\\.config|[^/\\s]+\\.(sql|bak|old|zip|tar|gz|7z))(\\s|$)"},
     {"description": "Private key material in output", "severity": "high", "regex": "-----BEGIN [A-Z ]*PRIVATE KEY-----"},
-    {"description": "Credential-like string in output", "severity": "medium", "regex": "(?i)\\b(password|passwd|pwd|secret|api[_-]?key|access[_-]?token)\\b[\"']?\\s*[=:]\\s*[\"']?[^\\s\"'*]{3,}"},
+    {"description": "Credential-like string in output", "severity": "medium", "regex": "(?i)(password|passwd|pwd|secret|api[_-]?key|access[_-]?token)\\w*[\"']?\\s*[=:]\\s*[\"']?[^\\s\"'*]{3,}"},
     {"description": "phpinfo exposed", "severity": "medium", "regex": "(?i)phpinfo\\(\\)|\\bPHP Version\\s+\\d"},
     {"description": "Admin or login panel found", "severity": "info", "regex": "(?i)\\b(200|301|302|401|403)\\b.*/(admin|administrator|login|phpmyadmin|manager|console|wp-admin|dashboard)(/|\\s|$)"}
   ],

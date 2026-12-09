@@ -62,6 +62,35 @@ When the scan ends, the summary lists the open services and a **sensitive findin
 `HIGH` / `MED` / `INFO`. Severity is set per pattern (`"severity": "high|medium|info"`) in the config, so you
 can rank your own patterns too.
 
+## Console
+
+Run `hongrecon` with no arguments on a terminal (or `hongrecon --interactive`, same as `--console`) for an
+msfconsole-style shell with a prompt, tab completion and history. `hongrecon 10.10.10.5` stays the classic
+one-shot CLI; both share the same engine and the same startup banner:
+
+```
+hong > set targets 10.10.10.5
+targets => 10.10.10.5
+hong (10.10.10.5) > search smb
+hong (10.10.10.5) > use gentle
+hong (10.10.10.5 | gentle) > run
+hong (10.10.10.5 | gentle) > findings high
+```
+
+| Command | What it does |
+|---|---|
+| `show options` / `set` / `unset` | every option with its current value; `set targets ...`, `set tags web+safe`, `set no_udp true` |
+| `use <profile>` / `back` | load or unload a profile from the config |
+| `search <term>` / `info <plugin>` | find plugins by name, tag, service; show a plugin's command, options, requirements |
+| `check` / `dryrun` / `run` | validate the setup, show the commands only, or scan |
+| `hosts` / `services` / `findings [high\|medium\|info]` / `report <host>` | browse the results already in the workspace (also after a restart) |
+| `workspace [dir]` / `verify <host>` | change the results directory; check the evidence manifest |
+
+The console adds no capabilities. A scan is started through the normal command line parser: every
+value is validated by the same code, passed as `--flag=value` (targets after `--`) and never through a
+shell, so a value cannot turn into another flag. Ctrl+C stops a running scan and returns to the prompt.
+History is kept in `~/.config/hongrecon/history` (not when running as root).
+
 ## Output
 
 ```

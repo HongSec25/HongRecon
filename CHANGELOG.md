@@ -2,9 +2,14 @@
 
 ## Unreleased
 
-- CLI redesign: boxed banner, compact event feed (time, icon, target, message), a pinned live
-  status line with spinner / elapsed time / running tools, commands hidden unless `-v`,
-  `NO_COLOR` honoured, classic one-line format when piped.
+- Interactive console (`hongrecon` with no arguments, or `--console`), modelled on msfconsole:
+  `hong >` prompt, `set` / `show options` / `use <profile>` / `search` / `info` / `run`, result
+  browsers `hosts` / `services` / `findings` / `report`, tab completion and history. Scans are
+  started through the normal argument parser, so nothing is possible that the CLI does not allow.
+- CLI redesign: one shared startup banner (full panel with block logo and a VERSION / MODE /
+  PLATFORM / PRIVILEGES / PLUGINS table in interactive mode, compact panel in CLI mode),
+  `--interactive` as an alias of `--console`, `[*] [+] [!] [-]` markers in the feed, a pinned live status line with spinner / elapsed time / running tools, commands hidden
+  unless `-v`, `NO_COLOR` honoured, classic one-line format when piped.
 - End-of-scan summary: services table plus a SENSITIVE FINDINGS table ranked high / medium / info.
 - Patterns take an optional `severity` (high, medium, info); every shipped pattern has one. New
   patterns: sensitive files (.git, .env, backups), private keys, credential-like strings,

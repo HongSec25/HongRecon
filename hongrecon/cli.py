@@ -14,7 +14,7 @@ from .manifest import verify as verify_manifest
 from .models import Target
 from .scanner import Recon, validate_nmap_extra
 from .targets import HOST_RE, TargetError, parse_nets, prepare
-from .ui import SEP, box, log
+from .ui import SEP, log, startup_banner
 
 DEFAULT_CONFIG = Path(__file__).resolve().parent / "data" / "plugins.json"
 _PORT_TOKEN = re.compile(r"^(\d{1,5})(?:-(\d{1,5}))?$")
@@ -238,6 +238,8 @@ def build_parser(cfg) -> argparse.ArgumentParser:
                    help="exam mode: refuse banned tools/tags and shell plugins, require --scope")
     g.add_argument("--verify", metavar="TARGET_DIR",
                    help="verify a finished run against its evidence manifest, then exit")
+    g.add_argument("--interactive", "--console", dest="console", action="store_true",
+                   help="interactive console (set / search / run / findings); also: run with no arguments")
     g.add_argument("--check", action="store_true", help="validate config + tool availability, then exit")
     g.add_argument("--list-plugins", action="store_true")
     g.add_argument("--dry-run", action="store_true", help="print commands, execute nothing")
@@ -319,12 +321,13 @@ async def _amain(args, cfg) -> int:
     fsutil.chown(base / "hongrecon.log")
 
     log.verbose = args.verbose
-    if log.tty:
-        for line in box([f"HongRecon {__version__}  {SEP}  service enumeration",
-                         "Only scan systems you are authorised to test."]):
+    if log.console:                       # the console already showed its banner
+        log.tag("info", f"Starting scan (pid {os.getpid()}). Ctrl+\\ status table {SEP} Ctrl+C stop")
+    elif log.tty:
+        for line in startup_banner("CLI", __version__):
             log.raw(line, "title")
-        log.raw(f"pid {os.getpid()}  {SEP}  Ctrl+\\ status table  {SEP}  Ctrl+C stop  "
-                f"{SEP}  -v show commands", "dim")
+        log.raw("")
+        log.raw(f"PID {os.getpid()}  |  Ctrl+\\ status  |  Ctrl+C stop  |  -v show commands", "dim")
     else:
         print(f"HongRecon {__version__} - only scan systems you are authorised to test.")
         print(f"pid {os.getpid()}: press Ctrl+\\ (or `kill -USR1 {os.getpid()}`) for a status table, Ctrl+C to stop.")
@@ -350,9 +353,17 @@ def main(argv=None) -> int:
         return _fail("Python 3.9+ required.")
     os.umask(0o077)          # results contain sensitive data: owner-only
     argv = sys.argv[1:] if argv is None else list(argv)
-    if "--version" in argv:              # must work even if the config cannot be loaded
+    head = argv[: argv.index("--")] if "--" in argv else argv    # nothing after '--' is a flag
+    if "--version" in head:              # must work even if the config cannot be loaded
         print(f"HongRecon {__version__}")
         return 0
+    flag = next((f for f in ("--console", "--interactive") if f in head), None)
+    if flag or (not argv and sys.stdin.isatty() and sys.stdout.isatty()):
+        from .console import run_console    # `hongrecon` alone on a terminal opens the console
+        rest = list(argv)
+        if flag:
+            rest.remove(flag)
+        return run_console(rest)
 
     # stage 1: find config layers (plugin options depend on them)
     pre, _ = build_pre_parser().parse_known_args(argv)

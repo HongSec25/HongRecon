@@ -2,7 +2,8 @@ import asyncio
 
 from hongrecon.runner import PrioritySem
 from hongrecon.scanner import finding_where
-from hongrecon.ui import _Logger, box, rule, sanitize, table
+from hongrecon.ui import (_GUTTER, _Logger, block_logo, box, logo, panel, rule, sanitize,
+                          startup_banner, table)
 
 
 def test_priority_semaphore_wakes_lowest_number_first():
@@ -110,7 +111,7 @@ def test_long_event_wraps_with_hanging_indent(capsys):
     lg = make_logger()
     lg("find", "10.0.0.1", "word " * 80)
     lines = capsys.readouterr().out.splitlines()
-    assert len(lines) > 1 and lines[1].startswith(" " * 27)
+    assert len(lines) > 1 and lines[1].startswith(" " * _GUTTER) and not lines[1].strip().startswith("[")
 
 
 def test_layout_helpers():
@@ -119,6 +120,55 @@ def test_layout_helpers():
     t = table(["A", "B"], [["1", "22"]])
     assert t[0].startswith("A") and "22" in t[2]
     assert "title" in rule("title", 40)
+
+
+def test_feed_uses_msfconsole_style_markers(capsys):
+    lg = make_logger()
+    for level, mark in (("info", "[*]"), ("ok", "[+]"), ("warn", "[!]"), ("err", "[-]")):
+        lg(level, "10.0.0.1", "message")
+        assert mark in capsys.readouterr().out
+
+
+def test_tag_helper_prints_marker_and_strips_escapes(capsys):
+    lg = make_logger()
+    lg.tag("ok", "done \x1b[31mred")
+    out = capsys.readouterr().out
+    assert out.startswith("[+] done") and "\x1b" not in out
+
+
+def test_logo_rows_are_aligned_ascii():
+    rows = logo()
+    assert len(rows) == 5 and max(len(r) for r in rows) < 60
+    assert all(ord(c) < 128 for r in rows for c in r)
+    assert "".join(rows).count("|") > 10
+
+
+def test_interactive_banner_is_a_sectioned_panel_with_real_values():
+    lines = startup_banner("interactive", "2.3.0", 52, 48, privileged=False)
+    text = "\n".join(lines)
+    assert len({len(ln) for ln in lines}) == 1                  # a clean rectangle
+    for needle in ("HONGRECON", "VERSION", "2.3.0", "INTERACTIVE", "PLATFORM", "PRIVILEGES",
+                   "48 enabled of 52", "USER"):
+        assert needle in text
+    assert text.count("├") == 1 or "+" in lines[0]               # one divider (UTF-8) or ASCII frame
+    assert "ROOT" in "\n".join(startup_banner("interactive", "2.3.0", 1, 1, privileged=True))
+
+
+def test_cli_banner_is_compact():
+    lines = startup_banner("CLI", "2.3.0")
+    assert len(lines) < 9 and len({len(ln) for ln in lines}) == 1
+    text = "\n".join(lines)
+    assert "Mode: CLI" in text and "authorised" in text and "VERSION" not in text
+
+
+def test_block_logo_is_rectangular_enough():
+    rows = block_logo()
+    assert rows and max(len(r) for r in rows) <= 40
+
+
+def test_panel_dividers_and_alignment():
+    lines = panel([["a", "bb"], ["ccc"]])
+    assert len({len(ln) for ln in lines}) == 1 and len(lines) == 6
 
 
 def test_finding_where_shortens_the_source():
