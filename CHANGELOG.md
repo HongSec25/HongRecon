@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fixed: silent UDP ports (`open|filtered`) were listed as open services. They are still probed, but
+  shown separately as "no reply".
+
 - Fixed: a hostname never started `vhost-enum` or the DNS plugins on a real run (empty command line
   defaults were treated as user settings).
 

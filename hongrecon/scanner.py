@@ -336,7 +336,7 @@ class Recon:
             elapsed = int(now - getattr(self, "_t0", now))
             parts = [f"{elapsed // 60:02d}:{elapsed % 60:02d}",
                      f"{len(running)} running",
-                     f"{sum(len(t.services) for t in self.targets)} services",
+                     f"{sum(len(t.confirmed()) for t in self.targets)} services",
                      f"{sum(len(t.findings) for t in self.targets)} findings"]
             text = f" {SEP} ".join(parts)
             if running:
@@ -461,9 +461,15 @@ class Recon:
                                     matcher=self.matcher(t, name))
         t.results.append(res)
         services = parse_xml(xml, proto)
+        if proto == "udp":
+            # no reply means "open|filtered": still probe it, but never report it as open
+            confirmed = {s["port"] for s in services}
+            services += [{**s, "unconfirmed": True} for s in parse_xml(xml, proto, True)
+                         if s["port"] not in confirmed]
         if not services:   # detail scan failed: still run port-based plugins
-            services = [{"proto": proto, "port": p, "name": "", "tunnel": "",
-                         "product": "", "version": ""} for p in ports]
+            services = [{"proto": proto, "port": p, "name": "", "tunnel": "", "product": "",
+                         "version": "", **({"unconfirmed": True} if proto == "udp" else {})}
+                        for p in ports]
         self.dispatch(t, services)
         t.checked.update((proto, p) for p in ports)
 
@@ -501,7 +507,10 @@ class Recon:
             t.dispatched.add(key)
             svc = self.normalize(s)
             t.services.append({**s, "service": svc})
-            log("ok", t.address, f"{s['proto']}/{s['port']} -> {svc} {s['product']} {s['version']}".rstrip())
+            if s.get("unconfirmed"):
+                log("info", t.address, f"{s['proto']}/{s['port']} -> {svc} (no reply: open or filtered)")
+            else:
+                log("ok", t.address, f"{s['proto']}/{s['port']} -> {svc} {s['product']} {s['version']}".rstrip())
             lookup = searchsploit_command(s["product"], s["version"])
             if lookup:
                 t.manual.append(("searchsploit", f"{s['proto']}/{s['port']}", lookup))
@@ -800,7 +809,7 @@ class Recon:
             c = Counter(r.status for r in t.results)
             bad = c["failed"] + c["timeout"] + c["truncated"] + c["interrupted"]
             partial = partial or bool(c["interrupted"] or c["timeout"])
-            svcs = sorted(t.services, key=lambda x: (x["proto"], x["port"]))
+            svcs = sorted(t.confirmed(), key=lambda x: (x["proto"], x["port"]))
             by_sev = Counter(sev_of.get(d, "info") for _s, d, _x in t.findings)
 
             log.raw("")
@@ -820,6 +829,10 @@ class Recon:
             elif not pending:
                 stopped = c["interrupted"] or c["timeout"]
                 log.raw("  no open ports found" + (" before the scan stopped" if stopped else ""), "warn")
+
+            if t.no_reply():
+                log.raw("")
+                log.raw("  no reply (open or filtered): " + ", ".join(t.no_reply()[:20]), "dim")
 
             if pending:
                 partial = True

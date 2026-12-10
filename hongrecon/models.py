@@ -46,6 +46,15 @@ class Target:
         self.triggered = set()    # (plugin, proto, port) already launched by a finding
         self._find_keys = set()
 
+    def confirmed(self) -> list:
+        """Services that really answered."""
+        return [s for s in self.services if not s.get("unconfirmed")]
+
+    def no_reply(self) -> list:
+        """UDP ports that stayed silent ('open|filtered'), as '161/udp' strings."""
+        silent = sorted((s["proto"], s["port"]) for s in self.services if s.get("unconfirmed"))
+        return [f"{port}/{proto}" for proto, port in silent]
+
     def unidentified(self) -> list:
         """Ports found open whose service scan never finished (the scan was stopped)."""
         return sorted(self.seen - self.dispatched - self.checked)

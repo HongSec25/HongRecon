@@ -73,7 +73,11 @@ def command_problems(t) -> list:
     """(command, reason, last output line) for checks that did not really happen:
     commands that failed or never finished, and ones that "succeeded" with nothing to show."""
     rows = []
+    # checks against a silent UDP port are expected to get nothing back
+    silent = tuple(f"udp_{p.split('/')[0]}_" for p in t.no_reply())
     for r in t.results:
+        if r.name.startswith(silent):
+            continue
         detail = ""
         if r.status in ("ok", "resumed"):
             lines = _output_lines(t, r.name)
@@ -122,12 +126,14 @@ def compute_changes(prev, svcs, findings) -> dict | None:
 
 def write_reports(t, cherrytree: bool = False) -> None:
     now = datetime.datetime.now().isoformat(timespec="seconds")
-    svcs = sorted(t.services, key=lambda s: (s["proto"], s["port"]))
+    svcs = sorted(t.confirmed(), key=lambda s: (s["proto"], s["port"]))
+    silent = t.no_reply()
     prev = _load_previous(t)
     changes = compute_changes(prev, svcs, t.findings)
     pending = t.unidentified()
     if changes:     # a port that is open but was not identified this time is not "missing"
-        changes["missing_services"] = [m for m in changes["missing_services"] if (m[0], m[1]) not in pending]
+        changes["missing_services"] = [m for m in changes["missing_services"]
+                                       if (m[0], m[1]) not in pending and f"{m[1]}/{m[0]}" not in silent]
     ports_text = ", ".join(f"{port}/{proto}" for proto, port in pending)
 
     # ---- summary.md ------------------------------------------------------
@@ -150,6 +156,8 @@ def write_reports(t, cherrytree: bool = False) -> None:
         lines.append("| - | none identified | - |" if pending else "| - | none found | - |")
     if pending:
         lines += ["", f"> **Open but not identified** (the scan stopped first): {ports_text}"]
+    if silent:
+        lines += ["", f"No reply, so open or filtered: {', '.join(silent)}"]
 
     if t.vhosts:
         lines += ["", "## Virtual hosts (sent as Host header)", ""] + [f"- {_md(v)}" for v in sorted(t.vhosts)]
@@ -207,6 +215,7 @@ def write_reports(t, cherrytree: bool = False) -> None:
     data = {
         "target": t.address, "generated": now, "services": svcs, "vhosts": sorted(t.vhosts),
         "unidentified_ports": [f"{port}/{proto}" for proto, port in pending],
+        "no_reply_ports": silent,
         "findings": [{"severity": sev, "source": s, "description": d, "text": x}
                      for sev, s, d, x in _ranked(t)],
         "commands": [{"name": r.name, "status": r.status, "rc": r.rc, "seconds": round(r.secs, 1)}
@@ -304,6 +313,9 @@ def _html_target(t, svcs, now, changes) -> str:
                "<table id=\"svc\"><thead><tr><th>Port</th><th>Service</th><th>Product</th><th>Outputs</th></tr></thead>"
                f"<tbody>{''.join(rows) or ('<tr><td colspan=4>none identified</td></tr>' if pending else '<tr><td colspan=4>none found</td></tr>')}</tbody></table>")
 
+    if t.no_reply():
+        out.append(f"<p class=\"mut\">No reply, so open or filtered: {_e(', '.join(t.no_reply()))}</p>")
+
     if t.vhosts:
         out.append("<h2>Virtual hosts</h2><ul>" + "".join(f"<li>{_e(v)}</li>" for v in sorted(t.vhosts)) + "</ul>")
 
@@ -352,7 +364,8 @@ def write_index(base, targets) -> None:
     """results/index.html + results/summary.json across all targets."""
     rows, agg = [], []
     for t in targets:
-        ports = ", ".join(f"{s['port']}/{s['proto']}" for s in sorted(t.services, key=lambda s: (s['proto'], s['port'])))
+        svcs = sorted(t.confirmed(), key=lambda s: (s['proto'], s['port']))
+        ports = ", ".join(f"{s['port']}/{s['proto']}" for s in svcs)
         _c, unfinished = _stats(t)
         pending = [f"{port}/{proto}" for proto, port in t.unidentified()]
         if pending:
@@ -360,15 +373,15 @@ def write_index(base, targets) -> None:
         state = ("<span class=\"pill warn\">partial</span>" if unfinished or pending
                  else "<span class=\"pill ok\">complete</span>")
         rows.append(f"<tr><td><a href=\"{quote(t.address)}/report/index.html\">{_e(t.address)}</a></td>"
-                    f"<td>{state}</td><td>{len(t.services)}</td><td>{len(t.findings)}</td>"
+                    f"<td>{state}</td><td>{len(svcs)}</td><td>{len(t.findings)}</td>"
                     f"<td>{_e(ports, 500) or '-'}</td></tr>")
-        agg.append({"target": t.address, "services": len(t.services), "findings": len(t.findings),
-                    "ports": [f"{s['port']}/{s['proto']}" for s in t.services],
+        agg.append({"target": t.address, "services": len(svcs), "findings": len(t.findings),
+                    "ports": [f"{s['port']}/{s['proto']}" for s in svcs],
                     "unidentified_ports": pending,
                     "complete": not (unfinished or pending)})
     body = ("<h1>HongRecon results</h1>"
             + _cards([(len(targets), "targets", "mut"),
-                      (sum(len(t.services) for t in targets), "open services", "ok"),
+                      (sum(len(t.confirmed()) for t in targets), "open services", "ok"),
                       (sum(len(t.findings) for t in targets), "findings",
                        "warn" if any(t.findings for t in targets) else "mut")])
             + "<input data-filter=\"#tg\" placeholder=\"filter...\">"
