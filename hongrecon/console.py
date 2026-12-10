@@ -59,6 +59,7 @@ OPTIONS = {
     "min_rate":      ("--min-rate",      "int",   "nmap --min-rate for the full port scan (0 = off)"),
     "top_ports":     ("--top-ports",     "int",   "ports in the quick TCP scan (default 1000)"),
     "udp_ports":     ("--udp-ports",     "int",   "ports in the UDP scan (default 20)"),
+    "deep":          ("--deep",          "bool",  "thorough (slow) directory brute force instead of the quick one"),
     "no_full":       ("--no-full",       "bool",  "skip the all-ports TCP scan"),
     "no_udp":        ("--no-udp",        "bool",  "skip the UDP scan"),
     "resume":        ("--resume",        "bool",  "skip commands that finished in a previous run"),

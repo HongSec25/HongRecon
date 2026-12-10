@@ -5,6 +5,10 @@
       "/usr/share/wordlists/dirbuster/directory-list-2.3-medium.txt",
       "/usr/share/wordlists/dirb/common.txt"
     ],
+    "dirs_small": [
+      "/usr/share/seclists/Discovery/Web-Content/common.txt",
+      "/usr/share/wordlists/dirb/common.txt"
+    ],
     "snmp": [
       "/usr/share/seclists/Discovery/SNMP/common-snmp-community-strings.txt",
       "/usr/share/doc/onesixtyone/dict.txt"
@@ -160,11 +164,28 @@
     },
     {
       "name": "feroxbuster",
-      "description": "Directory brute force (default dirbuster). Alternatives: gobuster, ffuf, dirsearch (tag dirbuster-alt).",
+      "description": "Quick directory brute force: small wordlist, php/html/txt, no recursion. Deeper: feroxbuster-deep.",
       "services": ["^https?$"],
       "tags": ["default", "web", "dirbuster"],
       "heavy": true,
-      "scan_output": false,
+      "priority": 8,
+      "max_target_instances": 2,
+      "options": {
+        "threads": {"type": "int", "default": 30, "min": 1, "max": 200, "help": "feroxbuster threads"},
+        "depth": {"type": "int", "default": 1, "min": 1, "max": 10, "help": "recursion depth"},
+        "extensions": {"type": "str", "default": "php,html,txt", "help": "file extensions to try"}
+      },
+      "vhosts": true,
+      "command": "feroxbuster -u {scheme}://{address}:{port} -H {hosthdr} -w {wl_dirs_small} -x {opt_extensions} -k -q -t {opt_threads} -d {opt_depth} --no-state -o {prefix}_results.log",
+      "timeout": 1800
+    },
+    {
+      "name": "feroxbuster-deep",
+      "description": "Slow, thorough directory brute force. Off by default: run it with --deep.",
+      "services": ["^https?$"],
+      "tags": ["web", "dirbuster", "dirbuster-deep", "slow"],
+      "enabled": false,
+      "heavy": true,
       "priority": 8,
       "max_target_instances": 2,
       "options": {

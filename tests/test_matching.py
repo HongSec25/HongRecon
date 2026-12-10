@@ -1,4 +1,5 @@
 from pathlib import Path
+from types import SimpleNamespace
 
 import hongrecon
 from hongrecon.config import load
@@ -51,6 +52,27 @@ def test_vhost_and_dns_plugins_declare_required_options():
 def test_disabled_by_default():
     for name in ("nikto", "gobuster", "ffuf", "dirsearch"):
         assert not P[name].enabled
+
+
+def test_default_directory_scan_is_the_quick_one():
+    quick, deep = P["feroxbuster"], P["feroxbuster-deep"]
+    assert quick.enabled and not deep.enabled
+    assert "{wl_dirs_small}" in quick.command and "{wl_dirs}" in deep.command
+    defaults = {o.name: str(o.default) for o in quick.options}
+    assert defaults["depth"] == "1" and defaults["extensions"] == "php,html,txt"
+    assert quick.scan_output and deep.scan_output      # hits must reach the finding patterns
+
+
+def test_deep_flag_swaps_the_directory_scan():
+    def picked(**kw):
+        opts = SimpleNamespace(only=[], tags=[], exclude_tags=[], deep=False)
+        opts.__dict__.update(kw)
+        recon = SimpleNamespace(opts=opts)
+        return {n for n in ("feroxbuster", "feroxbuster-deep") if Recon._selected(recon, P[n])}
+
+    assert picked() == {"feroxbuster"}
+    assert picked(deep=True) == {"feroxbuster-deep"}
+    assert picked(deep=True, exclude_tags=["dirbuster"]) == set()
 
 
 def test_cms_plugins_are_finding_triggered():

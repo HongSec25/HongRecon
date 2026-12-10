@@ -129,7 +129,12 @@ class Recon:
         o = self.opts
         if o.only:
             return p.name in o.only
-        if not p.enabled:
+        enabled = p.enabled
+        if getattr(o, "deep", False):          # swap the quick directory scan for the thorough one
+            if p.name == "feroxbuster":
+                return False
+            enabled = enabled or p.name == "feroxbuster-deep"
+        if not enabled:
             return False
         if o.tags and not any(g <= p.tags for g in tag_groups(o.tags)):
             return False

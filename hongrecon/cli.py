@@ -198,6 +198,8 @@ def build_parser(cfg) -> argparse.ArgumentParser:
     g = p.add_argument_group("scan selection")
     g.add_argument("--top-ports", type=ranged(1, 65535), default=1000)
     g.add_argument("--udp-ports", type=ranged(1, 1000), default=20)
+    g.add_argument("--deep", action="store_true",
+                   help="thorough directory brute force (feroxbuster-deep) instead of the quick one")
     g.add_argument("--no-full", action="store_true", help="skip -p- scan")
     g.add_argument("--no-udp", action="store_true", help="skip UDP scan")
     g.add_argument("--nmap-extra", default="", help="extra nmap flags (validated)")

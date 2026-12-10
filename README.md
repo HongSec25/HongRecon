@@ -38,6 +38,9 @@ python3 -m hongrecon 10.10.10.5 --hostname box.htb
 # authenticated checks once you have credentials (password from a file, masked in all output)
 python3 -m hongrecon 10.10.10.5 --username bob --password-file ~/.pw --domain CORP
 
+# the default directory scan is quick; --deep uses the big wordlist, more extensions and recursion
+sudo python3 -m hongrecon 10.10.10.5 --deep
+
 # through a pivot, and extra exports
 python3 -m hongrecon 10.10.20.5 --proxychains --cherrytree
 

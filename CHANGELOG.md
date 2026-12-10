@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Faster default directory scan: `feroxbuster` now uses the small `common.txt` list (new wordlist
+  key `dirs_small`), extensions `php,html,txt` and depth 1. The previous thorough settings are in
+  `feroxbuster-deep` (off by default; `--deep`, or `set deep true` in the console).
+- Fixed: feroxbuster output was never matched against finding patterns, so exposed files such as
+  `.env` were not reported as findings.
+
 - Interactive console (`hongrecon` with no arguments, or `--console`), modelled on msfconsole:
   `hong >` prompt, `set` / `show options` / `use <profile>` / `search` / `info` / `run`, result
   browsers `hosts` / `services` / `findings` / `report`, tab completion and history. Scans are

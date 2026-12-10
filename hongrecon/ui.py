@@ -179,7 +179,7 @@ class _Logger:
         self._frame = (self._frame + 1) % len(_SPINNER)
         text = _CTRL.sub("", f"{_SPINNER[self._frame]} {self._status}")[: max(20, term_width() - 1)]
         if self.color:
-            text = f"{_COLOURS['info']}{text}{_RESET}"
+            text = f"{_COLOURS['ok']}{text}{_RESET}"
         sys.stdout.write("\r\033[2K" + text)
         sys.stdout.flush()
         self._drawn = True
