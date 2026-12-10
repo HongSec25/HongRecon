@@ -52,7 +52,7 @@ All layers go through the same validation. `--check` lists the layers that were 
 | `root` | needs raw sockets; runs as root (only when started via sudo) |
 | `scan_output` | `false` skips pattern matching for very chatty tools |
 | `max_target_instances` / `max_global_instances` | cap concurrent copies per target / overall |
-| `options` | become `--<plugin>.<option>` flags, available as `{opt_<name>}` |
+| `options` | become `--<plugin>.<option>` flags, available as `{opt_<name>}`. A `str` option with `"auto": "domain"` that is also in `requires` is filled from discovered hostnames |
 | `requires` | option names that must be non-empty, otherwise the plugin is skipped with a hint |
 | `manual` | commands written to `manual_commands.md`, never executed |
 | `triggered_by` | pattern descriptions; the plugin runs only after such a finding on that service (see below) |

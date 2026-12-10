@@ -50,6 +50,8 @@ python3 -m hongrecon --help                                # all options incl. -
 
 # web apps that need a hostname (sent as Host header; no DNS or /etc/hosts changes)
 python3 -m hongrecon 10.10.10.5 --hostname box.htb
+# a hostname (given, or found in a redirect) also starts the DNS and vhost-enum plugins for its domain;
+# skip the slow vhost brute force with --exclude-tags vhost
 
 # authenticated checks once you have credentials (password from a file, masked in all output)
 python3 -m hongrecon 10.10.10.5 --username bob --password-file ~/.pw --domain CORP

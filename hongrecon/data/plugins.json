@@ -89,7 +89,7 @@
 
   "patterns": [
     {"description": "Anonymous FTP login allowed", "severity": "high", "regex": "Anonymous FTP login allowed"},
-    {"description": "Script reports VULNERABLE", "severity": "high", "regex": "\\bVULNERABLE\\b"},
+    {"description": "Script reports VULNERABLE", "severity": "high", "regex": "(?<!NOT )\\bVULNERABLE\\b"},
     {"description": "SMB null/guest session", "severity": "high", "regex": "(?i)(allows sessions using username '', password ''|null session|Server allows authentication as guest)"},
     {"description": "SMB signing disabled / not required", "severity": "medium", "regex": "(?i)message_signing:\\s*disabled|signing enabled but not required"},
     {"description": "SMB share with write access", "severity": "high", "regex": "READ, WRITE"},
@@ -100,12 +100,12 @@
     {"description": "Risky HTTP methods", "severity": "medium", "regex": "Potentially risky methods:.*(PUT|DELETE|PATCH)"},
     {"description": "NFS export visible", "severity": "high", "regex": "^/\\S+\\s+\\*"},
     {"description": "SSLv2/SSLv3 or weak protocol enabled", "severity": "medium", "regex": "(?i)(SSLv2|SSLv3)\\s+enabled"},
-    {"description": "Zone transfer succeeded", "severity": "high", "regex": "(?i)\\bAXFR\\b.*\\bXFR size\\b"},
+    {"description": "Zone transfer succeeded", "severity": "high", "regex": "^;; XFR size: \\d+ records|Zone Transfer was successful"},
     {"description": "WordPress detected", "severity": "info", "regex": "(?i)wp-content|wp-includes|WordPress\\["},
     {"description": "Joomla detected", "severity": "info", "regex": "(?i)Joomla!?\\s*-|/media/jui/|Joomla\\["},
-    {"description": "WinRM endpoint responds", "severity": "info", "regex": "(?i)Microsoft-HTTPAPI.*|WSMANIDENTIFY|wsman"},
+    {"description": "WinRM endpoint responds", "severity": "info", "regex": "^wsman-status=(401|405)\\b"},
     {"description": "Redis answers without authentication", "severity": "high", "regex": "^redis_version:"},
-    {"description": "MongoDB reachable without authentication", "severity": "high", "regex": "(?i)mongodb-databases|databases\\s*:"},
+    {"description": "MongoDB reachable without authentication", "severity": "high", "regex": "\\b(sizeOnDisk|totalSize)\\s*=\\s*\\d"},
     {"description": "security.txt present", "severity": "info", "regex": "(?i)^Contact:\\s*\\S+"},
     {"description": "Sensitive file reachable", "severity": "high", "regex": "(?i)\\b200\\b.*/(\\.git\\b|\\.env\\b|\\.htpasswd|\\.svn\\b|id_rsa|web\\.config|[^/\\s]+\\.(sql|bak|old|zip|tar|gz|7z))(\\s|$)"},
     {"description": "Private key material in output", "severity": "high", "regex": "-----BEGIN [A-Z ]*PRIVATE KEY-----"},
@@ -277,7 +277,7 @@
     },
     {
       "name": "vhost-enum",
-      "description": "Virtual host discovery. Runs only when --vhost-enum.hostname is given.",
+      "description": "Virtual host discovery. Starts when a hostname is discovered, or with --vhost-enum.hostname.",
       "services": ["^https?$"],
       "tags": ["web", "vhost"],
       "heavy": true,
@@ -285,7 +285,7 @@
       "priority": 8,
       "max_global_instances": 2,
       "options": {
-        "hostname": {"type": "str", "default": "", "help": "base domain, e.g. example.htb"},
+        "hostname": {"type": "str", "default": "", "auto": "domain", "help": "base domain, e.g. example.htb"},
         "threads": {"type": "int", "default": 20, "min": 1, "max": 100, "help": "gobuster threads"}
       },
       "requires": ["hostname"],
@@ -308,7 +308,7 @@
       "proto": "tcp",
       "tags": ["default", "winrm", "safe"],
       "priority": 3,
-      "command": "curl -sk -i -m 20 {scheme}://{address}:{port}/wsman",
+      "command": "curl -sk -i -m 20 -w \"\\nwsman-status=%{{http_code}}\\n\" {scheme}://{address}:{port}/wsman",
       "timeout": 60,
       "manual": [
         "evil-winrm -i {address} -u <user> -p <password>"
@@ -412,13 +412,13 @@
     },
     {
       "name": "dns-zone-transfer",
-      "description": "Runs only when --dns-zone-transfer.domain is given.",
+      "description": "AXFR against the target. Starts when a hostname is discovered, or with --dns-zone-transfer.domain.",
       "services": ["^dns$"],
       "proto": "tcp",
       "tags": ["default", "dns", "safe"],
       "priority": 3,
       "options": {
-        "domain": {"type": "str", "default": "", "help": "domain to try an AXFR for"}
+        "domain": {"type": "str", "default": "", "auto": "domain", "help": "domain to try an AXFR for"}
       },
       "requires": ["domain"],
       "command": "dig axfr {opt_domain} @{address} -p {port}",
@@ -426,13 +426,13 @@
     },
     {
       "name": "dnsrecon",
-      "description": "Standard DNS enumeration. Runs only when --dnsrecon.domain is given.",
+      "description": "Standard DNS enumeration. Starts when a hostname is discovered, or with --dnsrecon.domain.",
       "services": ["^dns$"],
       "proto": "tcp",
       "tags": ["dns", "safe"],
       "priority": 5,
       "options": {
-        "domain": {"type": "str", "default": "", "help": "domain to enumerate"}
+        "domain": {"type": "str", "default": "", "auto": "domain", "help": "domain to enumerate"}
       },
       "requires": ["domain"],
       "command": "dnsrecon -d {opt_domain} -n {address} -t std,axfr",

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- A discovered hostname (redirect or `--hostname`) now starts `dns-zone-transfer`, `dnsrecon` and
+  `vhost-enum` for its domain, still only against the target address. New option key `auto`.
+  `--no-vhost-discovery` turns this off.
+- A `searchsploit` command is suggested in `manual_commands.md` for each product and version.
+- Fixed: ports found before an interrupted service scan were reported as "no open ports found".
+- Fixed: the zone transfer pattern could never match `dig` output.
+- Fewer false findings: WinRM needs a 401/405 from `/wsman`, MongoDB needs a returned database
+  list, and "NOT VULNERABLE" no longer counts.
+
 - Console: plugin options can be set (`set dns-zone-transfer.domain box.htb`), are listed by
   `show options` and tab-completed.
 - Missing tools: preflight prints one `sudo apt install` line; `feroxbuster` falls back to

@@ -54,7 +54,7 @@ PLUGIN_KEYS = {"name", "description", "services", "negative_services", "ports", 
                "heavy", "root", "scan_output", "priority", "max_target_instances",
                "max_global_instances", "options", "requires", "vhosts", "needs_creds",
                "triggered_by", "fallback"}
-OPTION_KEYS = {"type", "default", "help", "choices", "min", "max"}
+OPTION_KEYS = {"type", "default", "help", "choices", "min", "max", "auto"}
 
 
 class ConfigError(Exception):
@@ -77,6 +77,7 @@ class Option:
     choices: tuple
     lo: int
     hi: int
+    auto: str = ""     # "domain": filled from a discovered hostname unless the user sets it
 
 
 @dataclass(frozen=True)
@@ -238,7 +239,11 @@ def _parse_options(raw, where, errors) -> list:
             if bad:
                 errors.append(f"{w}: default {bad}")
                 continue
-        opts.append(Option(oname, typ, default, helptxt[:200], choices, lo, hi))
+        auto = od.get("auto", "")
+        if auto not in ("", "domain") or (auto and typ != "str"):
+            errors.append(f"{w}: auto must be \"domain\" on a str option")
+            continue
+        opts.append(Option(oname, typ, default, helptxt[:200], choices, lo, hi, auto))
     return opts
 
 

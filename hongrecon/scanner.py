@@ -24,6 +24,8 @@ from .topports import compress, top_tcp_ports
 from .ui import ARROW, SEP, log, rule, sanitize, table, term_width
 
 MAX_AUTO_VHOSTS = 6
+MAX_AUTO_DOMAINS = 2     # each one starts heavy plugins, and redirects are attacker-controlled
+_SECOND_LEVEL = {"ac", "co", "com", "edu", "gov", "net", "org"}
 _SEV_ORDER = {"high": 0, "medium": 1, "info": 2}
 _SEV_LABEL = {"high": "HIGH", "medium": "MED", "info": "INFO"}
 _SEV_STYLE = {"high": "high", "medium": "med", "info": "low"}
@@ -79,6 +81,34 @@ def host_from_location(value: str, own_address: str):
         return None
     except ValueError:
         return host
+
+
+def base_domain(host: str):
+    """'portal.box.htb' -> 'box.htb'. None for IP addresses and single-label names."""
+    try:
+        ipaddress.ip_address(host)
+        return None
+    except ValueError:
+        pass
+    labels = host.lower().rstrip(".").split(".")
+    if len(labels) < 2:
+        return None
+    keep = 3 if len(labels) > 2 and len(labels[-1]) == 2 and labels[-2] in _SECOND_LEVEL else 2
+    return ".".join(labels[-keep:])
+
+
+def searchsploit_command(product: str, version: str):
+    """A lookup to suggest for a product and version (never run). Both come from the target's
+    banner, so every word is reduced to a safe set, cannot start with '-' and is quoted."""
+    def words(text):
+        return [w for w in (x.lstrip("-") for x in re.findall(r"[A-Za-z0-9._+-]+", text)) if w]
+
+    name, ver = words(product), words(version)
+    if not name or not ver or not any(c.isdigit() for c in ver[0]):
+        return None          # without a version the result list is too long to be useful
+    # "Apache httpd" is listed as "Apache ..." / "Apache HTTP Server", so drop the daemon word
+    name = [w for w in name if w.lower() not in ("httpd", "smbd", "ftpd", "smtpd")] or name
+    return "searchsploit " + " ".join(shlex.quote(w) for w in [*name[:3], ver[0]])
 
 
 _OPEN_RE = re.compile(r"^Discovered open port (\d{1,5})/(tcp|udp) on ")
@@ -392,6 +422,7 @@ class Recon:
             services = [{"proto": proto, "port": p, "name": "", "tunnel": "",
                          "product": "", "version": ""} for p in ports]
         self.dispatch(t, services)
+        t.checked.update((proto, p) for p in ports)
 
     # ---- enumeration ------------------------------------------------------
     def normalize(self, s: dict) -> str:
@@ -428,6 +459,9 @@ class Recon:
             svc = self.normalize(s)
             t.services.append({**s, "service": svc})
             log("ok", t.address, f"{s['proto']}/{s['port']} -> {svc} {s['product']} {s['version']}".rstrip())
+            lookup = searchsploit_command(s["product"], s["version"])
+            if lookup:
+                t.manual.append(("searchsploit", f"{s['proto']}/{s['port']}", lookup))
             web = svc in ("http", "https")
             if web:
                 t.web_services.append((s, svc))
@@ -436,12 +470,40 @@ class Recon:
             for p in self.plugins:
                 if self._triggered(p) or not self.matches(p, s, svc):
                     continue
+                auto = self._auto_option(p)
+                if auto:        # runs once per discovered domain; add_vhost covers later ones
+                    if not t.domains:
+                        self._hint_once(f"dom:{p.name}", f"{p.name}: starts when a hostname is "
+                                                         f"found (or set --{p.name}.{auto})")
+                    for domain in t.domains:
+                        self.spawn(t, self.run_plugin(t, p, s, svc, domain=domain))
+                    continue
                 self.spawn(t, self.run_plugin(t, p, s, svc))
                 if web and p.vhosts:
                     for host in sorted(t.vhosts):
                         self.spawn(t, self.run_plugin(t, p, s, svc, host=host))
 
     # ---- virtual hosts ----------------------------------------------------
+    def _auto_option(self, p: Plugin):
+        """Name of a required option that a discovered domain fills, unless the user set it."""
+        if not self.opts.vhost_discovery:
+            return None
+        given = self.opts.plugin_options.get(p.name, {})
+        return next((o.name for o in p.options
+                     if o.auto == "domain" and o.name in p.requires and o.name not in given), None)
+
+    def add_domain(self, t: Target, host: str, user: bool = False) -> None:
+        """Start the DNS / vhost plugins for a new domain. They still only talk to the target
+        address; the name is used in the query or Host header."""
+        domain = base_domain(host)
+        if not domain or domain in t.domains or (not user and len(t.domains) >= MAX_AUTO_DOMAINS):
+            return
+        t.domains.append(domain)
+        for s in list(t.services):
+            for p in self.plugins:
+                if self._auto_option(p) and not self._triggered(p) and self.matches(p, s, s["service"]):
+                    self.spawn(t, self.run_plugin(t, p, s, s["service"], domain=domain))
+
     def add_vhost(self, t: Target, host: str, user: bool = False) -> None:
         if host in t.vhosts or (not user and len(t.vhosts) >= MAX_AUTO_VHOSTS):
             return
@@ -451,6 +513,7 @@ class Recon:
             for p in self.plugins:
                 if p.vhosts and not self._triggered(p) and self.matches(p, s, svc):
                     self.spawn(t, self.run_plugin(t, p, s, svc, host=host))
+        self.add_domain(t, host, user)
 
     async def probe_redirect(self, t: Target, s: dict, svc: str) -> None:
         """One request per web service; a redirect to a hostname reveals the virtual host name."""
@@ -484,15 +547,19 @@ class Recon:
             self._hint_logged.add(key)
             log("info", "plugins", message)
 
-    async def run_plugin(self, t: Target, p: Plugin, s: dict, svc: str, host=None) -> None:
+    async def run_plugin(self, t: Target, p: Plugin, s: dict, svc: str, host=None, domain=None) -> None:
         proto, port = s["proto"], s["port"]
         vhost = host is not None
         host = host or t.address
         name = f"{proto}_{port}_{p.name}"
         if vhost:
             name += "_vh-" + re.sub(r"[^a-z0-9.-]", "_", host)
+        if domain:
+            name += "_dom-" + re.sub(r"[^a-z0-9.-]", "_", domain)
 
         values = {o.name: o.default for o in p.options}
+        if domain:
+            values.update({o.name: domain for o in p.options if o.auto == "domain"})
         values.update(self.opts.plugin_options.get(p.name, {}))
         missing = [n for n in p.requires if not values.get(n)]
         if missing:
@@ -670,6 +737,7 @@ class Recon:
 
             log.raw("")
             log.raw(t.address, "bold")
+            pending = t.unidentified()
             log.raw(f"  {len(svcs)} open service(s) {SEP} {len(t.findings)} finding(s) {SEP} "
                     f"{c['ok']} command(s) ok" + (f", {bad} not completed" if bad else ""), "dim")
 
@@ -681,8 +749,16 @@ class Recon:
                     log.raw("  " + line)
                 if len(svcs) > 25:
                     log.raw(f"  ... and {len(svcs) - 25} more (see the report)", "dim")
-            else:
-                log.raw("  no open ports found", "warn")
+            elif not pending:
+                stopped = c["interrupted"] or c["timeout"]
+                log.raw("  no open ports found" + (" before the scan stopped" if stopped else ""), "warn")
+
+            if pending:
+                partial = True
+                shown_ports = ", ".join(f"{port}/{proto}" for proto, port in pending[:20])
+                more = f" (+{len(pending) - 20} more)" if len(pending) > 20 else ""
+                log.raw("")
+                log.raw(f"  open but not identified: {shown_ports}{more}", "warn")
 
             if t.vhosts:
                 log.raw("")

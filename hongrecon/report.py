@@ -77,6 +77,10 @@ def write_reports(t, cherrytree: bool = False) -> None:
     svcs = sorted(t.services, key=lambda s: (s["proto"], s["port"]))
     prev = _load_previous(t)
     changes = compute_changes(prev, svcs, t.findings)
+    pending = t.unidentified()
+    if changes:     # a port that is open but was not identified this time is not "missing"
+        changes["missing_services"] = [m for m in changes["missing_services"] if (m[0], m[1]) not in pending]
+    ports_text = ", ".join(f"{port}/{proto}" for proto, port in pending)
 
     # ---- summary.md ------------------------------------------------------
     counts, unfinished = _stats(t)
@@ -95,7 +99,9 @@ def write_reports(t, cherrytree: bool = False) -> None:
         pv = _md(f"{s['product']} {s['version']}") or "-"
         lines.append(f"| {s['port']}/{s['proto']} | {_md(s['service'])} | {pv} |")
     if not svcs:
-        lines.append("| - | none found | - |")
+        lines.append("| - | none identified | - |" if pending else "| - | none found | - |")
+    if pending:
+        lines += ["", f"> **Open but not identified** (the scan stopped first): {ports_text}"]
 
     if t.vhosts:
         lines += ["", "## Virtual hosts (sent as Host header)", ""] + [f"- {_md(v)}" for v in sorted(t.vhosts)]
@@ -146,11 +152,12 @@ def write_reports(t, cherrytree: bool = False) -> None:
         fsutil.write_text(t.reportdir / "summary.prev.json", json.dumps(prev, indent=2))
     data = {
         "target": t.address, "generated": now, "services": svcs, "vhosts": sorted(t.vhosts),
+        "unidentified_ports": [f"{port}/{proto}" for proto, port in pending],
         "findings": [{"severity": sev, "source": s, "description": d, "text": x}
                      for sev, s, d, x in _ranked(t)],
         "commands": [{"name": r.name, "status": r.status, "rc": r.rc, "seconds": round(r.secs, 1)}
                      for r in t.results],
-        "complete": not unfinished,
+        "complete": not (unfinished or pending),
     }
     fsutil.write_text(t.reportdir / "summary.json", json.dumps(data, indent=2))
 
@@ -225,6 +232,11 @@ def _html_target(t, svcs, now, changes) -> str:
                    + ", ".join(f"<code>{_e(n)}</code>" for n in unfinished)
                    + ". Re-run with <code>--resume</code> to skip the ones that completed.</div>")
 
+    pending = t.unidentified()
+    if pending:
+        out.append("<div class=\"banner\"><b>Open but not identified</b> (the scan stopped first): "
+                   + _e(", ".join(f"{port}/{proto}" for proto, port in pending)) + "</div>")
+
     rows = []
     for s in svcs:
         prefix = f"{s['proto']}_{s['port']}_"
@@ -235,7 +247,7 @@ def _html_target(t, svcs, now, changes) -> str:
         rows.append(f"<tr><td>{s['port']}/{s['proto']}</td><td>{_e(s['service'])}</td><td>{pv}</td><td>{links}</td></tr>")
     out.append("<h2 id=\"services\">Open services</h2><input data-filter=\"#svc\" placeholder=\"filter...\">"
                "<table id=\"svc\"><thead><tr><th>Port</th><th>Service</th><th>Product</th><th>Outputs</th></tr></thead>"
-               f"<tbody>{''.join(rows) or '<tr><td colspan=4>none found</td></tr>'}</tbody></table>")
+               f"<tbody>{''.join(rows) or ('<tr><td colspan=4>none identified</td></tr>' if pending else '<tr><td colspan=4>none found</td></tr>')}</tbody></table>")
 
     if t.vhosts:
         out.append("<h2>Virtual hosts</h2><ul>" + "".join(f"<li>{_e(v)}</li>" for v in sorted(t.vhosts)) + "</ul>")
@@ -279,14 +291,18 @@ def write_index(base, targets) -> None:
     for t in targets:
         ports = ", ".join(f"{s['port']}/{s['proto']}" for s in sorted(t.services, key=lambda s: (s['proto'], s['port'])))
         _c, unfinished = _stats(t)
-        state = ("<span class=\"pill warn\">partial</span>" if unfinished
+        pending = [f"{port}/{proto}" for proto, port in t.unidentified()]
+        if pending:
+            ports = ", ".join(filter(None, [ports, "not identified: " + ", ".join(pending)]))
+        state = ("<span class=\"pill warn\">partial</span>" if unfinished or pending
                  else "<span class=\"pill ok\">complete</span>")
         rows.append(f"<tr><td><a href=\"{quote(t.address)}/report/index.html\">{_e(t.address)}</a></td>"
                     f"<td>{state}</td><td>{len(t.services)}</td><td>{len(t.findings)}</td>"
                     f"<td>{_e(ports, 500) or '-'}</td></tr>")
         agg.append({"target": t.address, "services": len(t.services), "findings": len(t.findings),
                     "ports": [f"{s['port']}/{s['proto']}" for s in t.services],
-                    "complete": not unfinished})
+                    "unidentified_ports": pending,
+                    "complete": not (unfinished or pending)})
     body = ("<h1>HongRecon results</h1>"
             + _cards([(len(targets), "targets", "mut"),
                       (sum(len(t.services) for t in targets), "open services", "ok"),

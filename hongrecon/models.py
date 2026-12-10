@@ -33,6 +33,8 @@ class Target:
             fsutil.write_text(notes, f"# Notes - {address}\n\n")
         self.seen = set()         # (proto, port) already given a detail scan
         self.dispatched = set()   # (proto, port) already given to plugins
+        self.checked = set()      # (proto, port) whose detail scan has finished
+        self.domains = []         # base domains from hostnames, for DNS / vhost plugins
         self.tasks = set()
         self.services = []
         self.findings = []        # (source, description, line)
@@ -43,6 +45,10 @@ class Target:
         self.web_services = []    # (service dict, normalised name) for http/https
         self.triggered = set()    # (plugin, proto, port) already launched by a finding
         self._find_keys = set()
+
+    def unidentified(self) -> list:
+        """Ports found open whose service scan never finished (the scan was stopped)."""
+        return sorted(self.seen - self.dispatched - self.checked)
 
     def log_command(self, name: str, cmd: str) -> None:
         with open(self.dir / "commands.log", "a", encoding="utf-8") as fh:
