@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- New terminal colours that stay readable on light, dark and transparent backgrounds: green
+  banner, orange instead of yellow, grey instead of faint text. `NO_COLOR=1` turns colour off.
+
 - A discovered hostname (redirect or `--hostname`) now starts `dns-zone-transfer`, `dnsrecon` and
   `vhost-enum` for its domain, still only against the target address. New option key `auto`.
   `--no-vhost-discovery` turns this off.

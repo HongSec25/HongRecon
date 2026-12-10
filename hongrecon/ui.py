@@ -37,16 +37,24 @@ _SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏" if UTF8 else "|/-\\"
 
 _RESET = "\033[0m"
 _BOLD = "\033[1m"
-_DIM = "\033[2m"
+
+# Mid-tone 256-colour shades, readable on both light and dark backgrounds. The bright
+# cyan / yellow and the "faint" attribute wash out on light or transparent terminals.
+_GREEN = "\033[38;5;28m"
+_RED = "\033[38;5;160m"
+_ORANGE = "\033[38;5;166m"      # used where yellow would normally be
+_BLUE = "\033[38;5;32m"
+_PINK = "\033[38;5;163m"
+_GREY = "\033[38;5;244m"        # secondary text
 _COLOURS = {
-    "info": "\033[96m", "ok": "\033[92m", "warn": "\033[93m", "err": "\033[91m",
-    "find": "\033[1m\033[95m", "cmd": "\033[94m",
-    # styles used by the summary
-    "title": "\033[1m\033[96m", "high": "\033[1m\033[91m", "med": "\033[93m", "low": "\033[2m",
-    "dim": "\033[2m", "bold": "\033[1m",
+    "info": _BLUE, "ok": _GREEN, "warn": _ORANGE, "err": _RED,
+    "find": _BOLD + _PINK, "cmd": _BLUE,
+    # styles used by the banner and summary
+    "title": _BOLD + _GREEN, "high": _BOLD + _RED, "med": _ORANGE, "low": _GREY,
+    "dim": _GREY, "bold": _BOLD,
 }
-_TAGCOL = {"info": "\033[1m\033[94m", "ok": "\033[1m\033[92m", "warn": "\033[1m\033[93m",
-           "err": "\033[1m\033[91m", "find": "\033[1m\033[95m", "cmd": "\033[2m\033[94m"}
+_TAGCOL = {"info": _BOLD + _BLUE, "ok": _BOLD + _GREEN, "warn": _BOLD + _ORANGE,
+           "err": _BOLD + _RED, "find": _BOLD + _PINK, "cmd": _GREY}
 _GUTTER = 8 + 1 + 3 + 1 + 15 + 1          # time, [*] marker and target columns
 
 # ---- logo -----------------------------------------------------------------------
@@ -217,7 +225,7 @@ class _Logger:
             if i == 0:
                 head = f"{ts} {icon} {who:<15} "
                 if self.color:
-                    head = f"{_DIM}{ts}{_RESET} {col}{icon}{_RESET} {who:<15} "
+                    head = f"{_GREY}{ts}{_RESET} {col}{icon}{_RESET} {who:<15} "
             else:
                 head = " " * _GUTTER
             if self.color and level in ("find", "err"):
