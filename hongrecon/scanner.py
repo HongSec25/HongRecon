@@ -143,6 +143,7 @@ def searchsploit_command(product: str, version: str):
     return "searchsploit " + " ".join(shlex.quote(w) for w in [*name[:3], ver[0]])
 
 
+_PORT_LINE_RE = re.compile(r"^(\d{1,5})/(tcp|udp)\s+open")
 _OPEN_RE = re.compile(r"^Discovered open port (\d{1,5})/(tcp|udp) on ")
 
 
@@ -357,12 +358,20 @@ class Recon:
     # ---- findings and triggers -------------------------------------------
     def matcher(self, t: Target, source: str, key=None):
         patterns = self.cfg.patterns
+        port = [key]          # port scans cover many ports: follow nmap's own port lines
 
         def check(line: str) -> None:
+            if key is None:
+                m = _PORT_LINE_RE.match(line)
+                if m:
+                    port[0] = (m.group(2), int(m.group(1)))
+                elif line.startswith("Host script results"):
+                    port[0] = None
             for p in patterns:
                 if p.regex.search(line):
                     text = sanitize(line, 300)
-                    if t.add_finding(source, p.description, text):
+                    once = (port[0] or ()) if p.once else None
+                    if t.add_finding(source, p.description, text, once):
                         tag = {"high": "HIGH ", "medium": "MED  "}.get(p.severity, "")
                         log("find", t.address, f"{tag}{p.description} ({finding_where(source)}): {text}")
                     if key is not None:

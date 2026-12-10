@@ -55,11 +55,14 @@ class Target:
             fh.write(f"[{datetime.datetime.now().isoformat(timespec='seconds')}] {name}: {cmd}\n")
         fsutil.chown(self.dir / "commands.log")
 
-    def add_finding(self, source: str, description: str, text: str) -> bool:
-        key = (description, text)
-        if key in self._find_keys or len(self.findings) >= MAX_FINDINGS:
+    def add_finding(self, source: str, description: str, text: str, once=None) -> bool:
+        """`once` is the port for findings reported once per port, whatever the line says."""
+        keys = [(description, text)]
+        if once is not None:
+            keys.append((description, once))
+        if any(k in self._find_keys for k in keys) or len(self.findings) >= MAX_FINDINGS:
             return False
-        self._find_keys.add(key)
+        self._find_keys.update(keys)
         self.findings.append((source, description, text))
         with open(self.reportdir / "findings.txt", "a", encoding="utf-8") as fh:
             fh.write(f"[{source}] {description}: {text}\n")

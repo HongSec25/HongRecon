@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fixed: one problem could appear as several findings (an open MongoDB showed as 4 HIGH). Patterns
+  with the new `once` key are reported once per port.
+
 - The summary and reports now have a "Check these" list: commands that failed, timed out, were
   skipped or returned nothing, including nmap script checks with no script results.
 

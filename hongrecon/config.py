@@ -67,6 +67,7 @@ class Pattern:
     description: str
     regex: "re.Pattern"
     severity: str = "info"     # high | medium | info - ranks the end-of-scan summary
+    once: bool = False         # a state of the service: report once per port, not per line
 
 
 @dataclass(frozen=True)
@@ -322,8 +323,9 @@ def load(path, allow_shell: bool = False, extra_files=()) -> Config:
         where = f"{tag}.patterns[{i}]"
         if not (isinstance(p, dict) and isinstance(p.get("description"), str)
                 and isinstance(p.get("regex"), str)
-                and set(p) <= {"description", "regex", "severity"}):
-            errors.append(f"{where}: needs string 'description' and 'regex' (optional 'severity')")
+                and set(p) <= {"description", "regex", "severity", "once"}
+                and isinstance(p.get("once", False), bool)):
+            errors.append(f"{where}: needs string 'description' and 'regex' (optional 'severity', 'once')")
             continue
         severity = p.get("severity", "info")
         if severity not in ("high", "medium", "info"):
@@ -333,7 +335,8 @@ def load(path, allow_shell: bool = False, extra_files=()) -> Config:
             errors.append(f"{where}: regex longer than 300 chars")
             continue
         try:
-            patterns.append(Pattern(p["description"], re.compile(p["regex"]), severity))
+            patterns.append(Pattern(p["description"], re.compile(p["regex"]), severity,
+                                    p.get("once", False)))
         except re.error as exc:
             errors.append(f"{where}: bad regex ({exc})")
 
