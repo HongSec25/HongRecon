@@ -53,7 +53,7 @@ PLUGIN_KEYS = {"name", "description", "services", "negative_services", "ports", 
                "require_ssl", "tags", "enabled", "command", "timeout", "manual", "shell",
                "heavy", "root", "scan_output", "priority", "max_target_instances",
                "max_global_instances", "options", "requires", "vhosts", "needs_creds",
-               "triggered_by"}
+               "triggered_by", "fallback"}
 OPTION_KEYS = {"type", "default", "help", "choices", "min", "max"}
 
 
@@ -107,6 +107,7 @@ class Plugin:
     needs_creds: bool        # only runs when --username/--password-file are given
     triggered_by: tuple      # pattern descriptions; plugin runs only after such a finding
     wordlists: tuple         # wordlist keys referenced by the command
+    fallback: tuple = ()     # plugin names to use instead when this program is not installed
 
 
 @dataclass
@@ -413,6 +414,11 @@ def load(path, allow_shell: bool = False, extra_files=()) -> Config:
             errors.append(f"{where}: triggered_by must list descriptions of defined patterns")
             triggered = []
 
+        fallback = p.get("fallback", [])
+        if not (_is_list_of(fallback, str) and all(NAME_RE.match(f) for f in fallback)):
+            errors.append(f"{where}: fallback must be a list of plugin names")
+            fallback = []
+
         allowed = base_allowed | {f"opt_{n}" for n in opt_names}
         manual = p.get("manual", [])
         if not _is_list_of(manual, str):
@@ -455,7 +461,14 @@ def load(path, allow_shell: bool = False, extra_files=()) -> Config:
             vhosts=bool(p.get("vhosts", False)), needs_creds=bool(p.get("needs_creds", False)),
             triggered_by=tuple(triggered),
             wordlists=tuple(sorted(u[3:] for u in used if u.startswith("wl_"))),
+            fallback=tuple(fallback),
         ))
+
+    defined = {pl.name for pl in plugins}
+    for pl in plugins:
+        unknown = [f for f in pl.fallback if f not in defined]
+        if unknown:
+            errors.append(f"plugin[{pl.name}]: fallback names unknown plugin(s): {', '.join(unknown)}")
 
     # exam mode rules
     banned_tools, banned_tags = set(DEFAULT_BANNED_TOOLS), set(DEFAULT_BANNED_TAGS)

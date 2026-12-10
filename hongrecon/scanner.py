@@ -100,6 +100,19 @@ def exam_violations(plugins, banned_tools, banned_tags) -> list:
     return out
 
 
+# program -> Kali/Debian package, where the two names differ
+_APT_NAMES = {"dig": "dnsutils", "snmpwalk": "snmp", "ldapsearch": "ldap-utils", "showmount": "nfs-common",
+              "rpcinfo": "rpcbind", "rpcclient": "smbclient", "redis-cli": "redis-tools"}
+
+
+def apt_hint(binaries, need_wordlists: bool = False) -> str:
+    """One `sudo apt install` line for missing programs ('' if nothing is missing)."""
+    packages = {_APT_NAMES.get(b, b) for b in binaries if re.fullmatch(r"[a-z0-9][a-z0-9+._-]*", b)}
+    if need_wordlists:
+        packages.add("seclists")
+    return "sudo apt install -y " + " ".join(sorted(packages)) if packages else ""
+
+
 def host_header(host: str, port: int) -> str:
     return f"Host: {host}" if port in (80, 443) else f"Host: {host}:{port}"
 
@@ -111,6 +124,7 @@ class Recon:
         self.privs = privs
         self.runner = Runner(opts, privs)
         self.plugins = [p for p in cfg.plugins if self._selected(p)]
+        self.substituted = self._apply_fallbacks()      # [(missing plugin, replacement)]
         self.syn = "-sT" if (opts.proxychains or not privs.is_root) else "-sS"
         self.creds = {"username": opts.username, "password": opts.password,
                       "domain": opts.domain or "WORKGROUP"}
@@ -142,6 +156,27 @@ class Recon:
             return False
         return True
 
+    def _apply_fallbacks(self) -> list:
+        """Replace a selected plugin whose program is missing with its first installed fallback.
+        Not with --only: what the user named is what the user gets."""
+        if self.opts.only:
+            return []
+        by_name = {p.name: p for p in self.cfg.plugins}
+        banned = tag_groups(self.opts.exclude_tags) if self.opts.exclude_tags else []
+        swapped = []
+        for p in list(self.plugins):
+            if not p.fallback or p.shell or not p.tokens or self.runner.which(p.tokens[0]):
+                continue
+            for name in p.fallback:
+                alt = by_name.get(name)
+                if (alt is None or alt in self.plugins or not alt.tokens
+                        or any(g <= alt.tags for g in banned) or not self.runner.which(alt.tokens[0])):
+                    continue
+                self.plugins[self.plugins.index(p)] = alt
+                swapped.append((p, alt))
+                break
+        return swapped
+
     def _triggered(self, p: Plugin) -> bool:
         """Finding-triggered plugins only run after a matching finding (unless named with --only)."""
         return bool(p.triggered_by) and p.name not in self.opts.only
@@ -171,6 +206,15 @@ class Recon:
         for b, names in sorted(by_bin.items()):
             log("warn", "preflight", f"'{b}' not installed -> plugins skipped: {', '.join(names)}")
             problems += 1
+        for old, new in self.substituted:
+            log("warn", "preflight", f"'{old.tokens[0]}' not installed -> using {new.name} instead of {old.name}")
+        wanted = set(by_bin) | {old.tokens[0] for old, _new in self.substituted}
+        if self.runner.which("nmap") is None:
+            wanted.add("nmap")
+        no_wordlist = any(not self.cfg.wordlist_exists.get(wl, False) for p in self.plugins for wl in p.wordlists)
+        hint = apt_hint(wanted, no_wordlist)
+        if hint:
+            log("info", "preflight", f"to install what is missing: {hint}")
         if not self.privs.is_root and not self.opts.proxychains:
             log("warn", "preflight", "not root: TCP connect scans only, UDP skipped (use sudo)")
         elif self.privs.is_root and not self.privs.can_drop:

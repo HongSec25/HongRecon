@@ -176,6 +176,7 @@
         "extensions": {"type": "str", "default": "php,html,txt", "help": "file extensions to try"}
       },
       "vhosts": true,
+      "fallback": ["gobuster", "ffuf", "dirsearch"],
       "command": "feroxbuster -u {scheme}://{address}:{port} -H {hosthdr} -w {wl_dirs_small} -x {opt_extensions} -k -q -t {opt_threads} -d {opt_depth} --no-state -o {prefix}_results.log",
       "timeout": 1800
     },
@@ -203,14 +204,13 @@
       "tags": ["web", "dirbuster-alt"],
       "enabled": false,
       "heavy": true,
-      "scan_output": false,
       "priority": 8,
       "options": {
         "threads": {"type": "int", "default": 30, "min": 1, "max": 200, "help": "gobuster threads"},
-        "extensions": {"type": "str", "default": "txt,html,php,asp,aspx,jsp", "help": "file extensions to try"}
+        "extensions": {"type": "str", "default": "php,html,txt", "help": "file extensions to try"}
       },
       "vhosts": true,
-      "command": "gobuster dir -u {scheme}://{address}:{port} -H {hosthdr} -w {wl_dirs} -x {opt_extensions} -t {opt_threads} -k -q -o {prefix}_results.log",
+      "command": "gobuster dir -u {scheme}://{address}:{port} -H {hosthdr} -w {wl_dirs_small} -x {opt_extensions} -t {opt_threads} -k -q -o {prefix}_results.log",
       "timeout": 3600
     },
     {
@@ -219,13 +219,12 @@
       "tags": ["web", "dirbuster-alt"],
       "enabled": false,
       "heavy": true,
-      "scan_output": false,
       "priority": 8,
       "options": {
         "threads": {"type": "int", "default": 40, "min": 1, "max": 200, "help": "ffuf threads"}
       },
       "vhosts": true,
-      "command": "ffuf -u {scheme}://{address}:{port}/FUZZ -H {hosthdr} -w {wl_dirs} -t {opt_threads} -mc 200,204,301,302,307,401,403 -s -of json -o {prefix}_results.json",
+      "command": "ffuf -u {scheme}://{address}:{port}/FUZZ -H {hosthdr} -w {wl_dirs_small} -e .php,.html,.txt -t {opt_threads} -mc 200,204,301,302,307,401,403 -s -of json -o {prefix}_results.json",
       "timeout": 3600
     },
     {
@@ -234,14 +233,13 @@
       "tags": ["web", "dirbuster-alt"],
       "enabled": false,
       "heavy": true,
-      "scan_output": false,
       "priority": 8,
       "options": {
         "threads": {"type": "int", "default": 30, "min": 1, "max": 200, "help": "dirsearch threads"},
-        "extensions": {"type": "str", "default": "txt,html,php,asp,aspx,jsp", "help": "file extensions to try"}
+        "extensions": {"type": "str", "default": "php,html,txt", "help": "file extensions to try"}
       },
       "vhosts": true,
-      "command": "dirsearch -u {scheme}://{address}:{port} -H {hosthdr} -w {wl_dirs} -e {opt_extensions} -t {opt_threads} -o {prefix}_results.txt",
+      "command": "dirsearch -u {scheme}://{address}:{port} -H {hosthdr} -w {wl_dirs_small} -e {opt_extensions} -t {opt_threads} -o {prefix}_results.txt",
       "timeout": 3600
     },
     {
@@ -362,7 +360,7 @@
       "services": ["^ftp$"],
       "tags": ["default", "ftp", "safe"],
       "priority": 3,
-      "command": "nmap -Pn -sV -p{port} --script=ftp-anon,ftp-syst,ftp-bounce {address}",
+      "command": "nmap -Pn -n -p{port} --script=+ftp-anon,+ftp-syst,+ftp-bounce {address}",
       "timeout": 600,
       "manual": [
         "hydra -L users.txt -P passwords.txt -s {port} ftp://{address}",
@@ -374,7 +372,7 @@
       "services": ["^ssh$"],
       "tags": ["default", "ssh", "safe"],
       "priority": 3,
-      "command": "nmap -Pn -sV -p{port} --script=ssh2-enum-algos,ssh-auth-methods,ssh-hostkey {address}",
+      "command": "nmap -Pn -n -p{port} --script=+ssh2-enum-algos,+ssh-auth-methods,+ssh-hostkey {address}",
       "timeout": 600,
       "manual": ["hydra -L users.txt -P passwords.txt -s {port} ssh://{address}"]
     },
@@ -409,7 +407,7 @@
       "services": ["^dns$"],
       "tags": ["default", "dns", "safe"],
       "priority": 3,
-      "command": "nmap -Pn -sV -p{port} --script=dns-nsid,dns-recursion {address}",
+      "command": "nmap -Pn -n -p{port} --script=+dns-nsid,+dns-recursion {address}",
       "timeout": 600
     },
     {
@@ -486,7 +484,7 @@
       "services": ["^mysql$"],
       "tags": ["default", "db", "safe"],
       "priority": 3,
-      "command": "nmap -Pn -sV -p{port} --script=mysql-info,mysql-empty-password {address}",
+      "command": "nmap -Pn -n -p{port} --script=+mysql-info,+mysql-empty-password {address}",
       "timeout": 600,
       "manual": ["hydra -L users.txt -P passwords.txt -s {port} mysql://{address}"]
     },
@@ -495,7 +493,7 @@
       "services": ["^mssql$"],
       "tags": ["default", "db", "safe"],
       "priority": 3,
-      "command": "nmap -Pn -sV -p{port} --script=ms-sql-info,ms-sql-ntlm-info,ms-sql-empty-password {address}",
+      "command": "nmap -Pn -n -p{port} --script=+ms-sql-info,+ms-sql-ntlm-info,+ms-sql-empty-password {address}",
       "timeout": 600,
       "manual": ["impacket-mssqlclient <user>:<pass>@{address} -windows-auth"]
     },
@@ -504,8 +502,7 @@
       "services": ["^postgres$"],
       "tags": ["default", "db", "safe"],
       "priority": 3,
-      "command": "nmap -Pn -sV -p{port} {address}",
-      "timeout": 600,
+      "description": "Manual commands only: the port scan already identifies the PostgreSQL version.",
       "manual": ["psql -h {address} -p {port} -U postgres"]
     },
     {
@@ -513,7 +510,7 @@
       "services": ["^redis$"],
       "tags": ["default", "db", "safe"],
       "priority": 3,
-      "command": "nmap -Pn -sV -p{port} --script=redis-info {address}",
+      "command": "nmap -Pn -n -p{port} --script=+redis-info {address}",
       "timeout": 600
     },
     {
@@ -529,7 +526,7 @@
       "services": ["^mongodb$"],
       "tags": ["default", "db", "safe"],
       "priority": 3,
-      "command": "nmap -Pn -sV -p{port} --script=mongodb-info,mongodb-databases {address}",
+      "command": "nmap -Pn -n -p{port} --script=+mongodb-info,+mongodb-databases {address}",
       "timeout": 600
     },
     {
@@ -537,7 +534,7 @@
       "services": ["^memcached$"],
       "tags": ["default", "db", "safe"],
       "priority": 3,
-      "command": "nmap -Pn -sV -p{port} --script=memcached-info {address}",
+      "command": "nmap -Pn -n -p{port} --script=+memcached-info {address}",
       "timeout": 600
     },
 
@@ -546,7 +543,7 @@
       "services": ["^rdp$"],
       "tags": ["default", "rdp", "safe"],
       "priority": 3,
-      "command": "nmap -Pn -sV -p{port} --script=rdp-ntlm-info,rdp-enum-encryption {address}",
+      "command": "nmap -Pn -n -p{port} --script=+rdp-ntlm-info,+rdp-enum-encryption {address}",
       "timeout": 600
     },
     {
@@ -563,7 +560,7 @@
       "services": ["^nfs$", "^rpc$"],
       "tags": ["default", "nfs", "safe"],
       "priority": 3,
-      "command": "nmap -Pn -sV -p{port} --script=nfs-ls,nfs-showmount,nfs-statfs {address}",
+      "command": "nmap -Pn -n -p{port} --script=+nfs-ls,+nfs-showmount,+nfs-statfs {address}",
       "timeout": 600
     },
     {
@@ -619,7 +616,7 @@
       "services": ["^telnet$"],
       "tags": ["default", "telnet", "safe"],
       "priority": 3,
-      "command": "nmap -Pn -sV -p{port} --script=telnet-ntlm-info,telnet-encryption {address}",
+      "command": "nmap -Pn -n -p{port} --script=+telnet-ntlm-info,+telnet-encryption {address}",
       "timeout": 600
     },
     {
@@ -627,7 +624,7 @@
       "services": ["^vnc$"],
       "tags": ["default", "vnc", "safe"],
       "priority": 3,
-      "command": "nmap -Pn -sV -p{port} --script=vnc-info,vnc-title {address}",
+      "command": "nmap -Pn -n -p{port} --script=+vnc-info,+vnc-title {address}",
       "timeout": 600
     },
     {
@@ -635,7 +632,7 @@
       "services": ["^ajp$"],
       "tags": ["default", "web", "safe"],
       "priority": 3,
-      "command": "nmap -Pn -sV -p{port} --script=ajp-auth,ajp-headers,ajp-methods,ajp-request {address}",
+      "command": "nmap -Pn -n -p{port} --script=+ajp-auth,+ajp-headers,+ajp-methods,+ajp-request {address}",
       "timeout": 600
     },
     {
@@ -651,7 +648,7 @@
       "services": ["^rsync$"],
       "tags": ["default", "rsync", "safe"],
       "priority": 3,
-      "command": "nmap -Pn -sV -p{port} --script=rsync-list-modules {address}",
+      "command": "nmap -Pn -n -p{port} --script=+rsync-list-modules {address}",
       "timeout": 600
     },
     {

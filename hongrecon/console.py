@@ -144,6 +144,8 @@ class Console(cmd.Cmd):
         self.plugins = {p.name: p for p in self.cfg.plugins}
         self.known_tags = {t for p in self.cfg.plugins for t in p.tags}
         self.v = {}                        # only what the user has set
+        self.po = {}                       # plugin options set: 'plugin.option' -> value
+        self.plugin_opts = {f"{p.name}.{o.name}": o for p in self.cfg.plugins for o in p.options}
         self.prompt = self._prompt()
 
     # ---- small helpers ---------------------------------------------------------
@@ -274,6 +276,7 @@ class Console(cmd.Cmd):
                 out += [f"{flag}={x}" for x in value]
             else:
                 out.append(f"{flag}={value}")
+        out += [f"--{key}={value}" for key, value in self.po.items()]
         out += list(extra)
         if with_targets:
             out += ["--", *self.v.get("targets", [])]
@@ -285,12 +288,15 @@ class Console(cmd.Cmd):
         Set an option for the next scan. 'show options' lists them all.
           set targets 10.10.10.5 10.10.10.6
           set tags web+safe,smb
-          set no_udp true"""
+          set no_udp true
+          set dns-zone-transfer.domain box.htb     (a plugin's own option)"""
         parts = self._split(arg)
         if parts is None:
             return
         if not parts:
             return self.do_show("options")
+        if "." in parts[0]:
+            return self._set_plugin_option(parts[0].lower(), parts[1:])
         name = self._norm(parts[0])
         if name not in OPTIONS:
             return self._say("err", f"Unknown option {parts[0]!r}. 'show options' lists them.")
@@ -304,6 +310,23 @@ class Console(cmd.Cmd):
         self.v[name] = value
         self._out(f"{name} => {self._show(value)}")
 
+    def _set_plugin_option(self, key: str, vals: list) -> None:
+        if key not in self.plugin_opts:
+            return self._say("err", f"Unknown plugin option {key!r}. 'show options' lists them.")
+        if not vals:
+            return self._say("err", f"usage: set {key} <value>")
+        value = " ".join(vals)
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                self.parser.parse_args([f"--{key}={value}"])
+        except SystemExit:
+            lines = [ln for ln in err.getvalue().splitlines() if ln.strip()]
+            problem = re.sub(r"^.*?error:\s*", "", lines[-1]) if lines else "invalid value"
+            return self._say("err", f"{key}: {problem}")
+        self.po[key] = value
+        self._out(f"{key} => {value}")
+
     def do_unset(self, arg):
         """unset <option> | all
 
@@ -311,7 +334,11 @@ class Console(cmd.Cmd):
         name = arg.strip()
         if name == "all":
             self.v.clear()
+            self.po.clear()
             return self._out("all options cleared")
+        if name.lower() in self.plugin_opts:
+            self.po.pop(name.lower(), None)
+            return self._out(f"{name.lower()} => default")
         name = self._norm(name)
         if name not in OPTIONS:
             return self._say("err", f"Unknown option {arg.strip()!r}. 'show options' lists them.")
@@ -348,6 +375,11 @@ class Console(cmd.Cmd):
             self._table(["Name", "Current Setting", "Required", "Description"], rows)
             self._out("")
             self._out("   'targets' is required unless 'target_file' is set.", "dim")
+            self._heading("Plugin options")
+            self._table(["Name", "Current Setting", "Description"],
+                        [[key, self.po.get(key, str(o.default)), o.help]
+                         for key, o in sorted(self.plugin_opts.items())])
+            self._out("")
         elif what == "plugins":
             self.do_search("")
         elif what == "profiles":
@@ -376,7 +408,10 @@ class Console(cmd.Cmd):
     def complete_set(self, text, line, begidx, endidx):
         parts = line[:begidx].split()
         if len(parts) <= 1:
-            return [n for n in sorted(OPTIONS) if n.startswith(text)]
+            return [n for n in sorted(OPTIONS) + sorted(self.plugin_opts) if n.startswith(text)]
+        if "." in parts[1]:
+            option = self.plugin_opts.get(parts[1])
+            return [c for c in (option.choices if option else ()) if c.startswith(text)]
         name = self._norm(parts[1])
         if name not in OPTIONS:
             return []
@@ -392,7 +427,7 @@ class Console(cmd.Cmd):
         return [w for w in pool if w.startswith(text)]
 
     def complete_unset(self, text, line, begidx, endidx):
-        return [n for n in sorted(OPTIONS) + ["all"] if n.startswith(text)]
+        return [n for n in sorted(OPTIONS) + sorted(self.po) + ["all"] if n.startswith(text)]
 
     def complete_use(self, text, line, begidx, endidx):
         return [n for n in sorted(self.cfg.profiles) if n.startswith(text)]

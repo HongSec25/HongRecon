@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import hongrecon
 from hongrecon.config import load
-from hongrecon.scanner import Recon
+from hongrecon.scanner import Recon, apt_hint
 
 CFG = load(Path(hongrecon.__file__).parent / "data" / "plugins.json")
 P = {p.name: p for p in CFG.plugins}
@@ -73,6 +73,35 @@ def test_deep_flag_swaps_the_directory_scan():
     assert picked() == {"feroxbuster"}
     assert picked(deep=True) == {"feroxbuster-deep"}
     assert picked(deep=True, exclude_tags=["dirbuster"]) == set()
+
+
+def _swapped(installed, **kw):
+    opts = SimpleNamespace(only=[], exclude_tags=[])
+    opts.__dict__.update(kw)
+    runner = SimpleNamespace(which=lambda b: "/usr/bin/" + b if b in installed else None)
+    recon = SimpleNamespace(opts=opts, cfg=CFG, runner=runner, plugins=[P["feroxbuster"]])
+    Recon._apply_fallbacks(recon)
+    return [p.name for p in recon.plugins]
+
+
+def test_missing_directory_buster_falls_back():
+    assert _swapped({"feroxbuster", "gobuster"}) == ["feroxbuster"]
+    assert _swapped({"gobuster", "ffuf"}) == ["gobuster"]
+    assert _swapped({"ffuf"}) == ["ffuf"]
+    assert _swapped(set()) == ["feroxbuster"]              # nothing to swap to: reported as missing
+    assert _swapped({"gobuster"}, only=["feroxbuster"]) == ["feroxbuster"]
+
+
+def test_apt_hint_uses_package_names():
+    assert apt_hint({"dig", "gobuster"}) == "sudo apt install -y dnsutils gobuster"
+    assert apt_hint(set(), need_wordlists=True) == "sudo apt install -y seclists"
+    assert apt_hint(set()) == ""
+
+
+def test_nmap_service_plugins_do_not_repeat_version_detection():
+    keeps = {"nmap-http", "nmap-smtp", "nmap-pop3-imap", "ldap"}       # may need TLS detection
+    repeated = {p.name for p in CFG.plugins if p.tokens[:1] == ("nmap",) and "-sV" in p.tokens}
+    assert repeated == keeps
 
 
 def test_cms_plugins_are_finding_triggered():

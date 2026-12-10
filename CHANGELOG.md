@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Console: plugin options can be set (`set dns-zone-transfer.domain box.htb`), are listed by
+  `show options` and tab-completed.
+- Missing tools: preflight prints one `sudo apt install` line; `feroxbuster` falls back to
+  `gobuster`, `ffuf` or `dirsearch` (new plugin key `fallback`). The fallbacks use the quick settings.
+- Service plugins no longer repeat nmap version detection (scripts are forced with `+`); the HTTP,
+  LDAP and mail plugins keep `-sV` for TLS ports. `nmap-postgres` is now manual commands only.
+- Added the MIT LICENSE and an educational-use notice.
+
 - Faster default directory scan: `feroxbuster` now uses the small `common.txt` list (new wordlist
   key `dirs_small`), extensions `php,html,txt` and depth 1. The previous thorough settings are in
   `feroxbuster-deep` (off by default; `--deep`, or `set deep true` in the console).

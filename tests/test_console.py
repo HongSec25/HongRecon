@@ -90,6 +90,23 @@ def test_show_options_lists_every_option(con, capsys):
     assert "Required" in out
 
 
+def test_plugin_options_can_be_set_shown_and_unset(con, capsys):
+    _, out = say(con, capsys, "set dns-zone-transfer.domain box.htb")
+    assert "dns-zone-transfer.domain => box.htb" in out
+    assert "--dns-zone-transfer.domain=box.htb" in con.build_argv()
+    args = cli.build_parser(con.cfg).parse_args(con.build_argv())
+    assert getattr(args, "po::dns-zone-transfer::domain") == "box.htb"
+    assert "dns-zone-transfer.domain" in say(con, capsys, "show options")[1]
+    say(con, capsys, "unset dns-zone-transfer.domain")
+    assert con.po == {}
+
+
+@pytest.mark.parametrize("line", ["set nope.option x", "set feroxbuster.depth 99", "set feroxbuster.threads abc"])
+def test_bad_plugin_options_are_rejected(con, capsys, line):
+    assert "[-]" in say(con, capsys, line)[1]
+    assert con.po == {}
+
+
 # ---- the command line the console builds --------------------------------------------
 def test_build_argv_is_safe_and_exact(con, capsys):
     say(con, capsys, "set targets 10.0.0.1")

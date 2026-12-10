@@ -4,7 +4,9 @@ Multi-threaded service enumeration for CTFs, labs and **authorised** pentests (O
 It runs port scans, detects services, then launches enumeration tools for each service in parallel.
 No exploitation by default; risky commands are only *suggested* in `manual_commands.md`.
 
-> Only scan systems you are authorised to test. Enumerate manually too: no tool guarantees coverage.
+> **Educational project.** Use it for learning: your own machines, labs such as Hack The Box, and systems
+> you have written permission to test. Scanning anything else may be illegal. Enumerate manually too: no
+> tool guarantees coverage.
 
 ## Install (Kali)
 
@@ -20,6 +22,20 @@ pipx install .
 ```
 
 Python 3.9+, standard library only, Linux only.
+
+### External tools
+
+Only `nmap` is required. Everything else is optional: a plugin whose program is missing is skipped, and
+`--check` prints one `sudo apt install ...` line for whatever is missing.
+
+| Tools | Used for | If missing |
+|---|---|---|
+| `nmap` | port and service detection, NSE scripts | nothing works |
+| `curl`, `whatweb` | web probing, redirect and vhost discovery | those web checks are skipped |
+| `feroxbuster` | directory brute force | `gobuster`, `ffuf` or `dirsearch` is used instead (not with `--only`) |
+| `smbclient`, `smbmap`, `enum4linux-ng` | SMB and RPC | skipped |
+| `dnsutils`, `dnsrecon`, `snmp`, `onesixtyone`, `ldap-utils`, `nfs-common`, `redis-tools`, `rsync`, `sslscan` | per-service checks | skipped |
+| `seclists` | wordlists | plugins needing a missing list are skipped |
 
 ## Quick start
 
@@ -82,7 +98,7 @@ hong (10.10.10.5 | gentle) > findings high
 
 | Command | What it does |
 |---|---|
-| `show options` / `set` / `unset` | every option with its current value; `set targets ...`, `set tags web+safe`, `set no_udp true` |
+| `show options` / `set` / `unset` | every option with its current value; `set targets ...`, `set tags web+safe`, `set no_udp true`, and plugin options such as `set dns-zone-transfer.domain box.htb` |
 | `use <profile>` / `back` | load or unload a profile from the config |
 | `search <term>` / `info <plugin>` | find plugins by name, tag, service; show a plugin's command, options, requirements |
 | `check` / `dryrun` / `run` | validate the setup, show the commands only, or scan |
@@ -138,6 +154,10 @@ docs/                 plugins.md, security.md
 python3 -m pip install -e ".[dev]"
 python3 -m pytest
 ```
+
+## License
+
+[MIT](LICENSE). The software is provided without warranty; you are responsible for how you use it.
 
 ## Deliberately not included
 
