@@ -49,6 +49,54 @@ def _ranked(t) -> list:
     return sorted(rows, key=lambda r: _SEV_ORDER.get(r[0], 2))
 
 
+_PEEK = 256 * 1024
+_NOT_DONE = {"timeout": "timed out", "truncated": "output too large, stopped",
+             "refused": "refused to start", "interrupted": "interrupted", "missing": "tool not installed"}
+
+
+def _output_lines(t, name: str, tail: bool = False) -> list:
+    """Non-blank lines of a command's output (from one end only: files can be huge)."""
+    try:
+        with open(t.scandir / f"{name}.txt", "rb") as fh:
+            if tail:
+                fh.seek(0, 2)
+                fh.seek(max(0, fh.tell() - _PEEK))
+            lines = fh.read(_PEEK).decode("utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    if lines and lines[0].startswith("# "):        # our own header: the command line
+        lines = lines[1:]
+    return [line for line in lines if line.strip()]
+
+
+def command_problems(t) -> list:
+    """(command, reason, last output line) for checks that did not really happen:
+    commands that failed or never finished, and ones that "succeeded" with nothing to show."""
+    rows = []
+    for r in t.results:
+        detail = ""
+        if r.status in ("ok", "resumed"):
+            lines = _output_lines(t, r.name)
+            if not lines and not any(f.stat().st_size for f in t.scandir.glob(f"{r.name}_results.*")):
+                reason = "no output"
+            elif ("--script" in r.cmd and re.match(r"(proxychains4 -q )?nmap ", r.cmd)
+                  and not any(line.startswith("|") for line in lines)):
+                reason = "no script results"
+            else:
+                continue
+        elif r.status == "failed":
+            reason = "failed to start" if r.rc is None else f"failed (exit {r.rc})"
+            last = _output_lines(t, r.name, tail=True)
+            detail = sanitize(last[-1], 120) if last else ""
+        elif r.status in _NOT_DONE:
+            reason = _NOT_DONE[r.status]
+        else:
+            continue
+        rows.append((r.name, reason, detail))
+    # real failures first, quiet commands (often normal) last
+    return sorted(rows, key=lambda row: row[1].startswith("no "))
+
+
 def _load_previous(t):
     path = t.reportdir / "summary.json"
     try:
@@ -119,6 +167,12 @@ def write_reports(t, cherrytree: bool = False) -> None:
         if not any(changes.values()):
             lines.append("- no changes")
 
+    problems = command_problems(t)
+    if problems:
+        lines += ["", "## Check these (failed or returned nothing)", "",
+                  "These checks may not have happened. \"No output\" can also be normal.", ""]
+        lines += [f"- `{_md(n)}`: {reason}" + (f" - `{_md(d)}`" if d else "") for n, reason, d in problems]
+
     lines += ["", "## Commands", "", "| Scan | Status | rc | Time |", "|------|--------|----|------|"]
     for r in t.results:
         lines.append(f"| {_md(r.name)} | {r.status} | {r.rc} | {r.secs:.0f}s |")
@@ -158,6 +212,7 @@ def write_reports(t, cherrytree: bool = False) -> None:
         "commands": [{"name": r.name, "status": r.status, "rc": r.rc, "seconds": round(r.secs, 1)}
                      for r in t.results],
         "complete": not (unfinished or pending),
+        "check_these": [{"name": n, "reason": reason, "detail": d} for n, reason, d in problems],
     }
     fsutil.write_text(t.reportdir / "summary.json", json.dumps(data, indent=2))
 
@@ -267,6 +322,14 @@ def _html_target(t, svcs, now, changes) -> str:
                  + [f"<li class=\"ok\">new finding {_e(d)}: <code>{_e(x)}</code></li>"
                     for d, x in changes["new_findings"]])
         out.append("<h2 id=\"changes\">Changes since previous run</h2><ul>" + ("".join(items) or "<li>no changes</li>") + "</ul>")
+
+    problems = command_problems(t)
+    if problems:
+        prow = "".join(f"<tr><td><a href=\"../scans/{quote(n)}.txt\">{_e(n)}</a></td><td>{_e(reason)}</td>"
+                       f"<td><code>{_e(d)}</code></td></tr>" for n, reason, d in problems)
+        out.append("<h2 id=\"check\">Check these</h2><p class=\"mut\">Failed or returned nothing, so the check "
+                   "may not have happened. \"No output\" can also be normal.</p><table><thead><tr><th>Scan</th>"
+                   f"<th>Reason</th><th>Last line</th></tr></thead><tbody>{prow}</tbody></table>")
 
     crow = "".join(
         f"<tr><td><a href=\"../scans/{quote(r.name)}.txt\">{_e(r.name)}</a></td>"

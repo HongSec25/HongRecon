@@ -17,7 +17,7 @@ from .config import Config, Plugin
 from .manifest import write_manifest
 from .models import Target
 from .nmapxml import parse as parse_xml
-from .report import write_index, write_reports
+from .report import command_problems, write_index, write_reports
 from .runner import Runner
 from .targets import HOST_RE
 from .topports import compress, top_tcp_ports
@@ -839,6 +839,16 @@ class Recon:
                     log.raw(f"  ... and {len(shown) - 20} more (see the report)", "dim")
                 elif important and by_sev["info"] and not log.verbose:
                     log.raw(f"  + {by_sev['info']} informational item(s) in the report (-v shows them here)", "dim")
+            problems = command_problems(t)
+            if problems:
+                log.raw("")
+                log.raw(f"  CHECK THESE  {len(problems)} command(s) failed or returned nothing", "med")
+                limit = len(problems) if log.verbose else 12
+                for name, reason, detail in problems[:limit]:
+                    line = f"  {name:<34} {reason}" + (f": {detail}" if detail else "")
+                    log.raw(line if len(line) <= width else line[: width - 1] + "…", "dim")
+                if len(problems) > limit:
+                    log.raw(f"  ... and {len(problems) - limit} more (see the report, or use -v)", "dim")
             log.raw("")
             log.raw(f"  report  {t.reportdir / 'index.html'}", "dim")
 

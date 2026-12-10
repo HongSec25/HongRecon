@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The summary and reports now have a "Check these" list: commands that failed, timed out, were
+  skipped or returned nothing, including nmap script checks with no script results.
+
 - Subdomains found by a zone transfer or `vhost-enum` now get the web checks automatically (at most
   6 virtual hosts; wildcard answers are ignored). New plugin key `finds_names`.
 - Fixed: the curl checks on HTTPS virtual hosts did not send the name in the TLS handshake (SNI).
