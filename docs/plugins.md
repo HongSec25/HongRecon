@@ -58,6 +58,7 @@ All layers go through the same validation. `--check` lists the layers that were 
 | `triggered_by` | pattern descriptions; the plugin runs only after such a finding on that service (see below) |
 | `vhosts` | re-run once per virtual host, using `{host}` / `{hosthdr}` (see below) |
 | `needs_creds` | only runs when `--username` and `--password-file` are given |
+| `finds_names` | `dns-records` or `vhost-scan`: subdomains in the output get the web checks (needs an option with `"auto": "domain"`) |
 
 Placeholders: `{address} {port} {proto} {service} {scheme} {scandir} {outdir} {loot} {prefix}
 {name} {product} {version} {threads} {host} {hosthdr} {username} {password} {domain}
@@ -99,9 +100,12 @@ service (once). Shipped examples: `wpscan`, `joomscan`. `--only wpscan` runs it 
 - `--hostname box.htb` (or `IP=box.htb`) registers a name by hand.
 - Each web service gets one extra request; a redirect to a hostname registers that name too
   (at most 6 per target, clean DNS names only, never IPs).
-- Plugins with `"vhosts": true` run once more per name. The name goes in the `Host` header
-  (`-H {hosthdr}`) while the connection still goes to the target IP, so there is no DNS lookup and
-  no `/etc/hosts` change. `{host}` is the bare name; for normal runs it equals `{address}`.
+- Plugins with `"vhosts": true` run once more per name. The connection still goes to the target IP,
+  so there is no DNS lookup and no `/etc/hosts` change. `{host}` is the bare name; for normal runs it
+  equals `{address}`. The curl checks use `--connect-to ::{address}:{port}` with `{host}` in the URL,
+  which also sends the name as TLS SNI; the other tools send it only as `-H {hosthdr}`.
+- Subdomains from `dns-zone-transfer`, `dnsrecon` and `vhost-enum` are registered the same way,
+  within the same limit.
 
 ## Credentials
 

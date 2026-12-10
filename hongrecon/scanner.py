@@ -97,6 +97,38 @@ def base_domain(host: str):
     return ".".join(labels[-keep:])
 
 
+_NAME = r"[a-z0-9_-]+(?:\.[a-z0-9_-]+)*"
+_RECORD_RES = (re.compile(rf"^({_NAME})\.\s+\d+\s+in\s+(?:a|aaaa|cname)\s"),     # dig axfr
+               re.compile(rf"^\s*\[[*+]\]\s+(?:a|aaaa|cname)\s+({_NAME})\s"))    # dnsrecon
+_VHOST_RE = re.compile(rf"(?:^|\s)({_NAME})(?::\d+)?\s+\(?status:\s*(\d{{3}})\)?\s*\[size:\s*(\d+)\]")
+_LIVE_STATUS = {"200", "204", "301", "302", "307", "308", "401", "403"}
+
+
+def names_from_output(text: str, domain: str, kind: str) -> list:
+    """Subdomains of `domain` listed in a zone transfer or vhost scan. The text is
+    attacker-controlled: only clean names under that domain are returned.
+
+    A server that answers for any name would "find" the whole wordlist, so identical
+    vhost responses are dropped, and a very long list of hits is ignored entirely."""
+    text = re.sub(r"\[\d*k", " ", text.lower())      # leftovers of "erase line" escapes
+    if kind == "vhost-scan":
+        hits = {}
+        for line in text.splitlines():
+            m = _VHOST_RE.search(line)
+            if m and m.group(2) in _LIVE_STATUS:
+                hits[m.group(1)] = (m.group(2), m.group(3))
+        same = Counter(hits.values())
+        found = [name for name, answer in hits.items() if same[answer] <= 3]
+        if len(found) > 15:
+            return []
+    else:
+        found = [m.group(1) for line in text.splitlines() for rx in _RECORD_RES
+                 for m in [rx.match(line)] if m]
+    return list(dict.fromkeys(
+        n for n in found
+        if n.endswith("." + domain) and len(n) <= 100 and HOST_RE.fullmatch(n)))
+
+
 def searchsploit_command(product: str, version: str):
     """A lookup to suggest for a product and version (never run). Both come from the target's
     banner, so every word is reduced to a safe set, cannot start with '-' and is quoted."""
@@ -515,6 +547,19 @@ class Recon:
                     self.spawn(t, self.run_plugin(t, p, s, svc, host=host))
         self.add_domain(t, host, user)
 
+    def follow_names(self, t: Target, source: str, domain: str, kind: str) -> None:
+        """Run the web checks for hostnames a DNS or vhost plugin found. Connections still
+        go only to the target address, whatever the name resolves to elsewhere."""
+        try:
+            text = (t.scandir / f"{source}.txt").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return
+        for host in names_from_output(text, domain, kind):
+            self.add_vhost(t, host)
+            if host not in t.vhosts:
+                self._hint_once(f"cap:{t.address}", f"{t.address}: more hostnames in {source}.txt than "
+                                                    f"are scanned automatically (add them with --hostname)")
+
     async def probe_redirect(self, t: Target, s: dict, svc: str) -> None:
         """One request per web service; a redirect to a hostname reveals the virtual host name."""
         name = f"{s['proto']}_{s['port']}_redirect-probe"
@@ -591,6 +636,9 @@ class Recon:
                 t.manual.append((p.name, f"{proto}/{port}", m.format_map(quoted)))
         if not p.command:
             return
+        if vhost and is_secure(s, svc) and "--connect-to" not in p.tokens:
+            self._hint_once("sni", "HTTPS virtual hosts: only the curl checks put the name in the TLS "
+                                   "handshake (SNI). For full coverage add it to /etc/hosts and scan the name")
 
         matcher = self.matcher(t, name, (proto, port)) if p.scan_output else None
         common = dict(timeout=p.timeout, heavy=p.heavy, priv=p.root, matcher=matcher,
@@ -607,6 +655,10 @@ class Recon:
                 argv = [tok.format_map(ctx) for tok in p.tokens]
                 res = await self.runner.run(t, name, argv, **common)
         t.results.append(res)
+        if p.finds_names and self.opts.vhost_discovery:
+            base = next((values[o.name] for o in p.options if o.auto == "domain"), "")
+            if base:
+                self.follow_names(t, name, base.lower(), p.finds_names)
 
     # ---- per-target -------------------------------------------------------
     async def scan_target(self, t: Target) -> None:

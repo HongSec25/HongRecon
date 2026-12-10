@@ -130,7 +130,7 @@
       "tags": ["default", "web", "safe"],
       "priority": 2,
       "vhosts": true,
-      "command": "curl -sk -i -m 20 -H {hosthdr} {scheme}://{address}:{port}/",
+      "command": "curl -sk -i -m 20 --connect-to ::{address}:{port} {scheme}://{host}:{port}/",
       "timeout": 60
     },
     {
@@ -139,7 +139,7 @@
       "tags": ["default", "web", "safe"],
       "priority": 2,
       "vhosts": true,
-      "command": "curl -sk -m 20 -H {hosthdr} {scheme}://{address}:{port}/robots.txt",
+      "command": "curl -sk -m 20 --connect-to ::{address}:{port} {scheme}://{host}:{port}/robots.txt",
       "timeout": 60
     },
     {
@@ -148,7 +148,7 @@
       "tags": ["default", "web", "safe"],
       "priority": 2,
       "vhosts": true,
-      "command": "curl -sk -m 20 -H {hosthdr} {scheme}://{address}:{port}/.well-known/security.txt",
+      "command": "curl -sk -m 20 --connect-to ::{address}:{port} {scheme}://{host}:{port}/.well-known/security.txt",
       "timeout": 60
     },
     {
@@ -289,6 +289,7 @@
         "threads": {"type": "int", "default": 20, "min": 1, "max": 100, "help": "gobuster threads"}
       },
       "requires": ["hostname"],
+      "finds_names": "vhost-scan",
       "command": "gobuster vhost -u {scheme}://{address}:{port} --domain {opt_hostname} --append-domain -w {wl_subdomains} -t {opt_threads} -k -q -o {prefix}_results.log",
       "timeout": 3600
     },
@@ -421,6 +422,7 @@
         "domain": {"type": "str", "default": "", "auto": "domain", "help": "domain to try an AXFR for"}
       },
       "requires": ["domain"],
+      "finds_names": "dns-records",
       "command": "dig axfr {opt_domain} @{address} -p {port}",
       "timeout": 120
     },
@@ -435,6 +437,7 @@
         "domain": {"type": "str", "default": "", "auto": "domain", "help": "domain to enumerate"}
       },
       "requires": ["domain"],
+      "finds_names": "dns-records",
       "command": "dnsrecon -d {opt_domain} -n {address} -t std,axfr",
       "timeout": 900
     },

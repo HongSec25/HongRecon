@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Subdomains found by a zone transfer or `vhost-enum` now get the web checks automatically (at most
+  6 virtual hosts; wildcard answers are ignored). New plugin key `finds_names`.
+- Fixed: the curl checks on HTTPS virtual hosts did not send the name in the TLS handshake (SNI).
+  Other tools still send it only as the `Host` header, and the scan says so.
+
 - New terminal colours that stay readable on light, dark and transparent backgrounds: green
   banner, orange instead of yellow, grey instead of faint text. `NO_COLOR=1` turns colour off.
 
