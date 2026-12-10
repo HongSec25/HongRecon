@@ -101,7 +101,9 @@ _NAME = r"[a-z0-9_-]+(?:\.[a-z0-9_-]+)*"
 _RECORD_RES = (re.compile(rf"^({_NAME})\.\s+\d+\s+in\s+(?:a|aaaa|cname)\s"),     # dig axfr
                re.compile(rf"^\s*\[[*+]\]\s+(?:a|aaaa|cname)\s+({_NAME})\s"))    # dnsrecon
 _VHOST_RE = re.compile(rf"(?:^|\s)({_NAME})(?::\d+)?\s+\(?status:\s*(\d{{3}})\)?\s*\[size:\s*(\d+)\]")
-_LIVE_STATUS = {"200", "204", "301", "302", "307", "308", "401", "403"}
+# 404 counts: API-style hosts often have no front page (wildcard 404s share a size and are dropped).
+# 400 does not: it is what servers answer for names that are not valid.
+_LIVE_STATUS = {"200", "204", "301", "302", "307", "308", "401", "403", "404"}
 
 
 def names_from_output(text: str, domain: str, kind: str) -> list:
@@ -559,10 +561,12 @@ class Recon:
     def follow_names(self, t: Target, source: str, domain: str, kind: str) -> None:
         """Run the web checks for hostnames a DNS or vhost plugin found. Connections still
         go only to the target address, whatever the name resolves to elsewhere."""
-        try:
-            text = (t.scandir / f"{source}.txt").read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            return
+        text = ""
+        for filename in (f"{source}.txt", f"{source}_results.log"):    # stdout and the tool's -o file
+            try:
+                text += (t.scandir / filename).read_text(encoding="utf-8", errors="replace") + "\n"
+            except OSError:
+                pass
         for host in names_from_output(text, domain, kind):
             self.add_vhost(t, host)
             if host not in t.vhosts:

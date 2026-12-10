@@ -40,6 +40,13 @@ def test_vhost_scan_formats_and_statuses():
         "dev.box.htb", "app.box.htb", "old.box.htb", "api.box.htb"]
 
 
+def test_a_subdomain_answering_404_is_followed_unless_everything_does():
+    assert names_from_output("Found: s3.box.htb Status: 404 [Size: 21]\n",
+                             "box.htb", "vhost-scan") == ["s3.box.htb"]
+    wildcard = "".join(f"Found: n{i}.box.htb Status: 404 [Size: 21]\n" for i in range(5))
+    assert names_from_output(wildcard, "box.htb", "vhost-scan") == []
+
+
 def test_wildcard_server_answers_are_ignored():
     same = "".join(f"Found: n{i}.box.htb Status: 200 [Size: 500]\n" for i in range(50))
     assert names_from_output(same + "Found: dev.box.htb Status: 200 [Size: 812]\n",
