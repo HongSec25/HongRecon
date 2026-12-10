@@ -531,9 +531,10 @@ class Recon:
         """Name of a required option that a discovered domain fills, unless the user set it."""
         if not self.opts.vhost_discovery:
             return None
+        # the command line lists every option, with "" for the ones the user did not set
         given = self.opts.plugin_options.get(p.name, {})
         return next((o.name for o in p.options
-                     if o.auto == "domain" and o.name in p.requires and o.name not in given), None)
+                     if o.auto == "domain" and o.name in p.requires and not given.get(o.name)), None)
 
     def add_domain(self, t: Target, host: str, user: bool = False) -> None:
         """Start the DNS / vhost plugins for a new domain. They still only talk to the target
@@ -615,10 +616,12 @@ class Recon:
         if domain:
             name += "_dom-" + re.sub(r"[^a-z0-9.-]", "_", domain)
 
+        given = self.opts.plugin_options.get(p.name, {})
         values = {o.name: o.default for o in p.options}
+        values.update(given)
         if domain:
-            values.update({o.name: domain for o in p.options if o.auto == "domain"})
-        values.update(self.opts.plugin_options.get(p.name, {}))
+            values.update({o.name: domain for o in p.options
+                           if o.auto == "domain" and not given.get(o.name)})
         missing = [n for n in p.requires if not values.get(n)]
         if missing:
             self._hint_once(f"req:{p.name}", f"{p.name}: skipped (set "

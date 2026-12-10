@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fixed: a hostname never started `vhost-enum` or the DNS plugins on a real run (empty command line
+  defaults were treated as user settings).
+
 - Fixed: one problem could appear as several findings (an open MongoDB showed as 4 HIGH). Patterns
   with the new `once` key are reported once per port.
 
