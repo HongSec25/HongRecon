@@ -242,6 +242,11 @@ class Recon:
                 break
         return swapped
 
+    def _pointless(self, p: Plugin, s: dict) -> bool:
+        """Brute forcing Windows' own HTTP listeners (WinRM and friends) finds nothing."""
+        return (p.heavy and s["port"] in (5985, 5986, 47001) and "HTTPAPI" in s["product"]
+                and p.name not in self.opts.only)
+
     def _triggered(self, p: Plugin) -> bool:
         """Finding-triggered plugins only run after a matching finding (unless named with --only)."""
         return bool(p.triggered_by) and p.name not in self.opts.only
@@ -522,6 +527,13 @@ class Recon:
             for p in self.plugins:
                 if self._triggered(p) or not self.matches(p, s, svc):
                     continue
+                # a silent port only gets checks written for UDP (SNMP, TFTP), not TCP tools
+                if s.get("unconfirmed") and p.proto != "udp":
+                    continue
+                if self._pointless(p, s):
+                    self._hint_once(f"mgmt:{s['port']}", f"{s['proto']}/{s['port']} is a Windows system "
+                                                         f"listener: skipping brute-force plugins")
+                    continue
                 auto = self._auto_option(p)
                 if auto:        # runs once per discovered domain; add_vhost covers later ones
                     if not t.domains:
@@ -564,7 +576,8 @@ class Recon:
         log("ok", t.address, f"virtual host: {host} (sent as Host header, no DNS or /etc/hosts change)")
         for s, svc in t.web_services:
             for p in self.plugins:
-                if p.vhosts and not self._triggered(p) and self.matches(p, s, svc):
+                if (p.vhosts and not self._triggered(p) and not self._pointless(p, s)
+                        and self.matches(p, s, svc)):
                     self.spawn(t, self.run_plugin(t, p, s, svc, host=host))
         self.add_domain(t, host, user)
 
@@ -829,6 +842,8 @@ class Recon:
             elif not pending:
                 stopped = c["interrupted"] or c["timeout"]
                 log.raw("  no open ports found" + (" before the scan stopped" if stopped else ""), "warn")
+                if not stopped:
+                    log.raw("  if you expected some: is the target still running, and the VPN connected?", "dim")
 
             if t.no_reply():
                 log.raw("")

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- No more directory brute force on Windows system listeners (WinRM ports and 47001).
+
+- Silent UDP ports now get only UDP checks (SNMP, TFTP), not SMB and other TCP tools.
+
 - Fixed: a port missed by the quick scan was never checked again; the full scan now covers all ports.
 - Fixed: the `enum4linux-ng` section heading "(null session)" was reported as a HIGH finding.
 - Fixed: colour codes from tools showed up as `[94m` in output and findings.

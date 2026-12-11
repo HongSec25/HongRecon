@@ -19,6 +19,21 @@ XML = """<?xml version="1.0"?><nmaprun><host><ports>
 </ports></host></nmaprun>"""
 
 
+def test_silent_ports_only_get_udp_checks(tmp_path):
+    recon = Recon.__new__(Recon)
+    recon.cfg, recon._hint_logged = CFG, set()
+    recon.opts = SimpleNamespace(vhost_discovery=True, only=[], plugin_options={})
+    recon.plugins = list(CFG.plugins)
+    launched = []
+    recon.spawn = lambda t, coro: None
+    recon.run_plugin = lambda t, p, s, svc, **kw: launched.append(p.name)
+    silent = {"proto": "udp", "tunnel": "", "product": "", "version": "", "unconfirmed": True}
+    t = Target("10.0.0.1", tmp_path)
+    recon.dispatch(t, [{**silent, "port": 445, "name": "microsoft-ds"}, {**silent, "port": 161, "name": "snmp"}])
+    assert "snmpwalk" in launched and "onesixtyone" in launched
+    assert not {"enum4linux-ng", "smbmap", "smbclient-list"} & set(launched)
+
+
 def test_silent_udp_ports_are_probed_but_not_called_open(tmp_path):
     t = Target("10.0.0.1", tmp_path)
 
