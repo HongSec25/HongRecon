@@ -90,7 +90,7 @@
   "patterns": [
     {"description": "Anonymous FTP login allowed", "severity": "high", "once": true,"regex": "Anonymous FTP login allowed"},
     {"description": "Script reports VULNERABLE", "severity": "high", "regex": "(?<!NOT )\\bVULNERABLE\\b"},
-    {"description": "SMB null/guest session", "severity": "high", "once": true,"regex": "(?i)(allows sessions using username '', password ''|null session|Server allows authentication as guest)"},
+    {"description": "SMB null/guest session", "severity": "high", "once": true,"regex": "(?i)allows sessions using username '', password ''|Server allows authentication via username '[^']*' and password ''|Server allows authentication as guest"},
     {"description": "SMB signing disabled / not required", "severity": "medium", "once": true,"regex": "(?i)message_signing:\\s*disabled|signing enabled but not required"},
     {"description": "SMB share with write access", "severity": "high", "regex": "READ, WRITE"},
     {"description": "robots.txt Disallow entry", "severity": "info", "regex": "^Disallow:\\s*/\\S+"},

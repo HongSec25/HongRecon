@@ -30,6 +30,11 @@ from .ui import log, sanitize
 MAX_LINE = 8192
 _LINE_SPLIT = re.compile(r"[\r\n]+")
 _BAD_CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")  # keeps \t \n \r
+_ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")     # whole colour sequences, not just the ESC
+
+
+def clean_output(text: str) -> str:
+    return _BAD_CTRL.sub("", _ANSI.sub("", text))
 
 
 class Masker:
@@ -266,7 +271,7 @@ class Runner:
                 if not chunk:
                     break
                 total += len(chunk)
-                text = masker.feed(_BAD_CTRL.sub("", dec.decode(chunk)))
+                text = masker.feed(clean_output(dec.decode(chunk)))
                 fh.write(text)
                 if matcher:
                     *lines, carry = _LINE_SPLIT.split(carry + text)

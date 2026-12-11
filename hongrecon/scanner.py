@@ -720,8 +720,8 @@ class Recon:
             self.spawn(t, self.discover(t, "tcp_quick", quick, "tcp", prio=0))
             if not o.no_full:
                 full = [self.syn, *common, "-p-", "--open", "-v", "--max-retries", "2"]
-                if self.quick_spec:
-                    full += ["--exclude-ports", self.quick_spec]   # never repeat the quick scan
+                # The full scan also re-checks the quick scan's ports: a lost packet there must not
+                # hide a port for good. It costs about 1.5% more probes; found ports are not redone.
                 if o.min_rate:
                     full += ["--min-rate", str(o.min_rate)]
                 self.spawn(t, self.discover(t, "tcp_full", full, "tcp", prio=1, stream=True))

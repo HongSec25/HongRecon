@@ -1,8 +1,7 @@
 """Explicit top-N TCP port list from nmap's own frequency table.
 
-The quick scan is run with `-p <list>` and the full scan with `-p- --exclude-ports <same list>`.
-Both sides use the identical string, so no port can fall between the two scans, and the full
-scan never repeats work the quick scan already did.
+The quick scan is run with `-p <list>` to give early results. The full `-p-` scan covers those
+ports again, so one lost packet in the quick scan cannot hide a port.
 """
 from __future__ import annotations
 
