@@ -1,18 +1,23 @@
 # Changelog
 
-## Unreleased
+## 2.4.1
+Fixes found testing real targets (HTB Starting Point and Academy Footprinting): SMB, SNMP, DNS and
+NFS all confirmed working end to end, with these bugs fixed along the way.
 
+### Changed
 - Findings from port scans now show the port (`tcp_quick_detail@21/tcp` in reports).
-- SNMP checks wait longer for replies (`onesixtyone -w 100`): a target that answered `public` had
-  been missed.
-- `snmpwalk` replaced with `snmpbulkwalk`, which fetches many values per request: a full walk over
-  a slow link could take so long it hit the 15-minute timeout and returned nothing.
-- Fixed: `enum4linux-ng`'s domain password policy settings (e.g. `DOMAIN_PASSWORD_COMPLEX: false`)
-  were reported as "Credential-like string in output".
-- Fixed: NFS exports restricted to a network range (e.g. `10.0.0.0/8`, as seen in real `showmount`
-  output) were not flagged at all. New medium-severity "NFS export restricted to a network range".
-- Fixed: an SNMP community string other than `public` / `private` found by `onesixtyone` was not
-  reported.
+- SNMP checks wait longer for replies (`onesixtyone -w 100`); `snmpwalk` replaced with
+  `snmpbulkwalk`, which fetches many values per request instead of one.
+
+### Fixed
+- A target that only answered the `public` SNMP community string had been missed entirely, and a
+  full SNMP walk over a slow link could hit the 15-minute timeout and return nothing.
+- `enum4linux-ng`'s domain password policy settings (e.g. `DOMAIN_PASSWORD_COMPLEX: false`) were
+  reported as "Credential-like string in output".
+- NFS exports restricted to a network range (e.g. `10.0.0.0/8`, as seen in real `showmount` output,
+  which on HTB can cover the whole lab network) were not flagged at all. New medium-severity
+  "NFS export restricted to a network range".
+- An SNMP community string other than `public` / `private` found by `onesixtyone` was not reported.
 
 ## 2.4.0
 
