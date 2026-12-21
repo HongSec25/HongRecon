@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Findings from port scans now show the port (`tcp_quick_detail@21/tcp` in reports).
+- SNMP checks wait longer for replies (`onesixtyone -w 100`, `snmpwalk -t 5 -r 3`): a target that
+  answered `public` had been missed.
 - Fixed: an SNMP community string other than `public` / `private` found by `onesixtyone` was not
   reported.
 

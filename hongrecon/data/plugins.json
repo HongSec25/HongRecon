@@ -448,7 +448,7 @@
       "proto": "udp",
       "tags": ["default", "snmp", "safe"],
       "priority": 3,
-      "command": "onesixtyone -c {wl_snmp} {address}",
+      "command": "onesixtyone -w 100 -c {wl_snmp} {address}",
       "timeout": 600
     },
     {
@@ -460,7 +460,7 @@
       "options": {
         "community": {"type": "str", "default": "public", "help": "SNMP community string"}
       },
-      "command": "snmpwalk -c {opt_community} -v2c {address}",
+      "command": "snmpwalk -c {opt_community} -v2c -t 5 -r 3 {address}",
       "timeout": 900,
       "manual": ["snmp-check {address} -c <community>"]
     },
