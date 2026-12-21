@@ -9,6 +9,8 @@
   a slow link could take so long it hit the 15-minute timeout and returned nothing.
 - Fixed: `enum4linux-ng`'s domain password policy settings (e.g. `DOMAIN_PASSWORD_COMPLEX: false`)
   were reported as "Credential-like string in output".
+- Fixed: NFS exports restricted to a network range (e.g. `10.0.0.0/8`, as seen in real `showmount`
+  output) were not flagged at all. New medium-severity "NFS export restricted to a network range".
 - Fixed: an SNMP community string other than `public` / `private` found by `onesixtyone` was not
   reported.
 

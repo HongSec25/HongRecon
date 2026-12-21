@@ -143,6 +143,18 @@ def test_credential_and_key_patterns():
 ])
 def test_password_policy_settings_are_not_credential_findings(line):
     assert "Credential-like string in output" not in _hits(line)
+
+
+def test_nfs_export_restricted_to_a_network_is_flagged():
+    # real showmount output: restricted but to a CIDR that can cover a whole lab network
+    assert "NFS export restricted to a network range" in _hits("/var/nfs      10.0.0.0/8")
+    assert "NFS export restricted to a network range" in _hits("/mnt/nfsshare 10.0.0.0/8")
+    assert "NFS export visible" not in _hits("/var/nfs      10.0.0.0/8")
+
+
+def test_nfs_export_open_to_everyone_is_still_flagged():
+    assert "NFS export visible" in _hits("/export *")
+    assert "NFS export restricted to a network range" not in _hits("/export *")
     assert "Private key material in output" in _hits("-----BEGIN RSA PRIVATE KEY-----")
     assert "Admin or login panel found" in _hits("301      GET        9l       28w      311c http://h/admin")
 
