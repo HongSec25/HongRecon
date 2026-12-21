@@ -130,6 +130,17 @@ def test_sensitive_file_pattern_matches_feroxbuster_lines():
 def test_credential_and_key_patterns():
     assert "Credential-like string in output" in _hits("db_password = hunter2")
     assert "Credential-like string in output" not in _hits("password: ****")
+
+
+@pytest.mark.parametrize("line", [
+    "- DOMAIN_PASSWORD_COMPLEX: false",
+    "- DOMAIN_PASSWORD_NO_ANON_CHANGE: false",
+    "- DOMAIN_PASSWORD_STORE_CLEARTEXT: false",
+    "DOMAIN_PASSWORD_HISTORY_LENGTH: unlimited",
+    "min_password_length: disabled",
+])
+def test_password_policy_settings_are_not_credential_findings(line):
+    assert "Credential-like string in output" not in _hits(line)
     assert "Private key material in output" in _hits("-----BEGIN RSA PRIVATE KEY-----")
     assert "Admin or login panel found" in _hits("301      GET        9l       28w      311c http://h/admin")
 

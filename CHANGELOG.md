@@ -7,6 +7,8 @@
   been missed.
 - `snmpwalk` replaced with `snmpbulkwalk`, which fetches many values per request: a full walk over
   a slow link could take so long it hit the 15-minute timeout and returned nothing.
+- Fixed: `enum4linux-ng`'s domain password policy settings (e.g. `DOMAIN_PASSWORD_COMPLEX: false`)
+  were reported as "Credential-like string in output".
 - Fixed: an SNMP community string other than `public` / `private` found by `onesixtyone` was not
   reported.
 
