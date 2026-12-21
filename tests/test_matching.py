@@ -1,6 +1,8 @@
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 import hongrecon
 from hongrecon.config import load
 from hongrecon.scanner import Recon, apt_hint
