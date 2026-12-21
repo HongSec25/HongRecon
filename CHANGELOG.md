@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Findings from port scans now show the port (`tcp_quick_detail@21/tcp` in reports).
+
 ## 2.4.0
 
 ### Added

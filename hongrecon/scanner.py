@@ -33,7 +33,10 @@ _SRC_RE = re.compile(r"^(tcp|udp)_(\d+)_(.+)$")
 
 
 def finding_where(source: str) -> str:
-    """'tcp_8080_whatweb' -> '8080/tcp whatweb'."""
+    """'tcp_8080_whatweb' -> '8080/tcp whatweb'; 'tcp_quick_detail@21/tcp' -> '21/tcp tcp_quick_detail'."""
+    scan, at, port = source.partition("@")
+    if at:
+        return f"{port} {scan}"
     m = _SRC_RE.match(source)
     return f"{m.group(2)}/{m.group(1)} {m.group(3)}" if m else source
 
@@ -378,9 +381,12 @@ class Recon:
                 if p.regex.search(line):
                     text = sanitize(line, 300)
                     once = (port[0] or ()) if p.once else None
-                    if t.add_finding(source, p.description, text, once):
+                    where = source      # a port scan's name says nothing about the port: add it
+                    if key is None and port[0]:
+                        where = f"{source}@{port[0][1]}/{port[0][0]}"
+                    if t.add_finding(where, p.description, text, once):
                         tag = {"high": "HIGH ", "medium": "MED  "}.get(p.severity, "")
-                        log("find", t.address, f"{tag}{p.description} ({finding_where(source)}): {text}")
+                        log("find", t.address, f"{tag}{p.description} ({finding_where(where)}): {text}")
                     if key is not None:
                         self.on_finding(t, p.description, key)
         return check

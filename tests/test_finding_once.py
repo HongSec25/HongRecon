@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import hongrecon
 from hongrecon.config import load
 from hongrecon.models import Target
-from hongrecon.scanner import Recon
+from hongrecon.scanner import Recon, finding_where
 
 CFG = load(Path(hongrecon.__file__).parent / "data" / "plugins.json")
 MONGO = "MongoDB reachable without authentication"
@@ -39,6 +39,13 @@ def test_same_problem_on_another_port_is_still_reported(tmp_path):
          "27017/tcp open mongodb", "|       sizeOnDisk = 1.0",
          "27018/tcp open mongodb", "|       sizeOnDisk = 2.0")
     assert len(t.findings) == 2
+
+
+def test_port_scan_findings_name_the_port(tmp_path):
+    recon, t = make(tmp_path)
+    feed(recon.matcher(t, "tcp_quick_detail"),
+         "21/tcp open  ftp     vsftpd 3.0.3", "| ftp-anon: Anonymous FTP login allowed (FTP code 230)")
+    assert finding_where(t.findings[0][0]) == "21/tcp tcp_quick_detail"
 
 
 def test_distinct_items_are_all_kept(tmp_path):
