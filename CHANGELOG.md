@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Findings from port scans now show the port (`tcp_quick_detail@21/tcp` in reports).
+- Fixed: an SNMP community string other than `public` / `private` found by `onesixtyone` was not
+  reported.
 
 ## 2.4.0
 
