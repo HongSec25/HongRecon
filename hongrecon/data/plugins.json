@@ -460,7 +460,7 @@
       "options": {
         "community": {"type": "str", "default": "public", "help": "SNMP community string"}
       },
-      "command": "snmpwalk -c {opt_community} -v2c -t 5 -r 3 {address}",
+      "command": "snmpbulkwalk -c {opt_community} -v2c -t 3 -r 2 {address}",
       "timeout": 900,
       "manual": ["snmp-check {address} -c <community>"]
     },
