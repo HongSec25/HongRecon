@@ -19,7 +19,7 @@ from .manifest import write_manifest
 from .models import Target
 from .nmapxml import parse as parse_xml
 from .report import command_problems, next_steps, write_index, write_reports
-from .runner import Runner
+from .runner import Runner, clean_output
 from .targets import HOST_RE
 from .topports import compress, top_tcp_ports
 from .ui import ARROW, SEP, log, rule, sanitize, table, term_width
@@ -222,6 +222,7 @@ _VERSION_ARGS = {"dig": ["-v"], "ldapsearch": ["-VV"], "snmpbulkwalk": ["-V"], "
                  "rpcclient": ["--version"], "smbclient": ["--version"], "sslscan": ["--version"],
                  "curl": ["--version"], "joomscan": ["--version"]}
 _VERSION_RE = re.compile(r"\d+(?:\.\d+)+[\w.+~-]*")
+_LOG_PREFIX = re.compile(r"^\d{4}-\d\d-\d\d[T ][\d:.+-]+\s+[A-Z]+\s+")     # "2026-12-24T08:10:30-0500 INFO "
 
 
 def probe_version(path: str, binary: str, env: dict, timeout: float = 8.0) -> str:
@@ -235,8 +236,8 @@ def probe_version(path: str, binary: str, env: dict, timeout: float = 8.0) -> st
         return "no answer"
     except (OSError, ValueError):
         return ""
-    for line in out.splitlines():
-        line = sanitize(line, 90)
+    for line in clean_output(out).splitlines():       # some tools colour their output even when piped
+        line = sanitize(_LOG_PREFIX.sub("", line.strip()), 90)
         if line and _VERSION_RE.search(line) and not line.lower().startswith(("usage", "error")):
             return line
     return ""

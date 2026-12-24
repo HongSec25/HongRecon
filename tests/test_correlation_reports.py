@@ -226,3 +226,20 @@ def test_check_prints_tool_table_and_list_plugins_shows_availability(capsys):
     assert main(["--list-plugins"]) == 0
     listing = capsys.readouterr().out
     assert "nmap-smb-ms17-010" in listing and "# Safe check for MS17-010" in listing
+
+
+def test_probe_version_strips_colour_codes_and_log_prefixes(monkeypatch):
+    """Seen on Kali: enum4linux-ng, sslscan and joomscan colour their output even when piped, and
+    dnsrecon prefixes a log timestamp."""
+    import subprocess
+
+    def fake(text):
+        return lambda *a, **kw: SimpleNamespace(stdout=text.encode())
+
+    cases = [("\x1b[92mENUM4LINUX - next generation (v1.3.10)\x1b[0m\n", "ENUM4LINUX - next generation (v1.3.10)"),
+             ("\x1b[1;34m          2.1.5\x1b[0m\n", "2.1.5"),
+             ("2026-12-24T08:10:30.922575-0500 INFO DNSRecon version 1.6.3\n", "DNSRecon version 1.6.3"),
+             ("Usage: rpcinfo [options]\n", "")]
+    for raw, expected in cases:
+        monkeypatch.setattr(subprocess, "run", fake(raw))
+        assert probe_version("tool", "tool", {}) == expected, raw
