@@ -354,7 +354,8 @@ def test_one_nmap_vulnerability_block_is_one_finding(tmp_path):
     check = recon.matcher(t, "udp_623_nmap-ipmi", ("udp", 623))
     for line in IPMI_BLOCK:
         check(line)
-    assert [(f[1], f[2]) for f in t.findings] == [("Script reports VULNERABLE", "|     State: VULNERABLE")]
+    assert [(f[1], f[2]) for f in t.findings] == [
+        ("Script reports VULNERABLE", "IPMI 2.0 RAKP Cipher Zero Authentication Bypass - State: VULNERABLE")]
 
 
 @pytest.mark.parametrize("line, hit", [
@@ -378,3 +379,38 @@ def test_smbmap_recursive_uses_flags_that_smbmap_1_10_7_accepts():
     flags = {t for t in tokens if t.startswith("-") and t != "-"}
     assert flags <= accepted, flags - accepted
     assert tokens[:2] == ("smbmap", "-H") and "--depth" in tokens and tokens[tokens.index("--depth") + 1] == "3"
+
+
+def test_vulnerability_title_is_kept_and_two_vulns_on_one_port_stay_separate(tmp_path):
+    recon, t = recon_for(tmp_path)
+    check = recon.matcher(t, "tcp_445_nmap-smb-ms17-010", ("tcp", 445))
+    for line in ("| smb-vuln-ms17-010: ", "|   VULNERABLE:",
+                 "|   Remote Code Execution vulnerability in Microsoft SMBv1 servers (ms17-010)",
+                 "|     State: VULNERABLE", "| other-vuln: ", "|   VULNERABLE:", "|   Another flaw",
+                 "|     State: VULNERABLE"):
+        check(line)
+    assert [f[2] for f in t.findings] == [
+        "Remote Code Execution vulnerability in Microsoft SMBv1 servers (ms17-010) - State: VULNERABLE",
+        "Another flaw - State: VULNERABLE"]
+
+
+def test_state_line_without_a_title_is_kept_as_it_is(tmp_path):
+    recon, t = recon_for(tmp_path)
+    check = recon.matcher(t, "tcp_80_nmap-http", ("tcp", 80))
+    check("|   VULNERABLE:")
+    check("|     State: VULNERABLE")
+    assert [f[2] for f in t.findings] == ["|     State: VULNERABLE"]
+
+
+def test_failures_on_silent_udp_ports_do_not_count_as_not_completed(tmp_path, capsys):
+    from hongrecon.runner import Result
+    recon, t = recon_for(tmp_path)
+    recon.runner = SimpleNamespace(missing=set())
+    recon._t0 = 0
+    t.services = [{"proto": "udp", "port": 161, "name": "snmp", "service": "snmp", "tunnel": "",
+                   "product": "", "version": "", "unconfirmed": True}]
+    t.results = [Result("udp_161_snmpwalk", 1, 9.0, "snmpbulkwalk ...", "failed"),
+                 Result("tcp_21_nmap-ftp", 0, 1.0, "nmap ...", "ok")]
+    recon.print_summary([t])
+    out = capsys.readouterr().out
+    assert "1 command(s) ok" in out and "not completed" not in out

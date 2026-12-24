@@ -456,6 +456,7 @@ class Recon:
         patterns = self.cfg.patterns
         port = [key]          # port scans cover many ports: follow nmap's own port lines
         host_section = [False]
+        prev = [""]           # previous output line: the title above an nmap "State: VULNERABLE"
 
         def check(line: str) -> None:
             if key is None:
@@ -476,6 +477,10 @@ class Recon:
             for p in patterns:
                 if p.regex.search(line):
                     text = sanitize(line, 300)
+                    body = line.strip().lstrip("|_ \t")
+                    title = prev[0].strip().lstrip("|_ \t")
+                    if body.startswith("State:") and title and not title.endswith(":"):
+                        text = sanitize(f"{title} - {body}", 300)       # which vulnerability, not just "State"
                     once = (port[0] or ()) if p.once else None
                     where = source      # a port scan's name says nothing about the port: add it
                     if key is None and port[0]:
@@ -487,6 +492,8 @@ class Recon:
                         log("find", t.address, f"{tag}{p.description} ({finding_where(where)}): {text}")
                     if key is not None:
                         self.on_finding(t, p.description, key)
+            if line.strip():
+                prev[0] = line
         return check
 
     def on_lead(self, t: Target, host: str, source: str) -> None:
@@ -965,7 +972,8 @@ class Recon:
         log.raw(rule(f"HongRecon summary {SEP} {elapsed // 60}m{elapsed % 60:02d}s", min(width, 78)), "title")
 
         for t in targets:
-            c = Counter(r.status for r in t.results)
+            silent = tuple(f"udp_{p.split('/')[0]}_" for p in t.no_reply())   # no reply is expected there
+            c = Counter(r.status for r in t.results if not r.name.startswith(silent))
             bad = c["failed"] + c["timeout"] + c["truncated"] + c["interrupted"]
             partial = partial or bool(c["interrupted"] or c["timeout"])
             svcs = sorted(t.confirmed(), key=lambda x: (x["proto"], x["port"]))

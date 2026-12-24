@@ -48,6 +48,10 @@ runs: see the notes at the end for what has and has not been verified.
   every discovery path goes through.
 
 ### Fixed
+- An nmap `State: VULNERABLE` finding now carries the vulnerability title from the line above it, so two
+  vulnerabilities on one port stay separate and readable.
+- Failed commands on UDP ports that never answered (e.g. `snmpwalk` on a silent 161) no longer count as
+  "not completed" in the summary.
 - `smbmap-recursive` failed on Kali (smbmap 1.10.7 has no `-R`); it now uses `-r --depth 3`. One nmap
   vulnerability block (IPMI cipher zero) was reported twice because the `VULNERABLE:` header matched too.
 - UDP discovery missed services that are not in nmap's top-20 UDP ports (IPMI on 623 never appeared).
