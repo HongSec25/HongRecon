@@ -6,6 +6,9 @@ plugins, a service inventory, tool/version checks and CLI polish. New plugins ch
 runs: see the notes at the end for what has and has not been verified.
 
 ### Added
+- Banner-guided notes: `version_notes` in the config map the product and version nmap reports to advice
+  (8 shipped: ProFTPD, vsftpd, Samba 3, old OpenSSH, Apache 2.4.49/50, Exim, Tomcat, IIS 6). Shown in the
+  summary, `manual_commands.md`, the HTML report and `summary.json`. Advisory only; nothing is run.
 - The summary suggests `--profile vpn` when common services (ssh, smb, http...) come back with no version
   or an open port goes silent in the detail scan, at the default -T4.
 - `--profile vpn`: for VPN labs that drop probes under load (-T3, 2 port scans, 4 commands, 3 per target, UDP

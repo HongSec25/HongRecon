@@ -170,3 +170,21 @@ commands. It is still visible in the process list while a tool runs. Nothing is 
 - Inside each pool the lowest priority number goes first (quick `curl` checks before `nikto`).
 - Quick TCP, then the `-sV -sC` detail scan, then plugins start while the full `-p-` scan is still running.
 - `--target-timeout` stops one slow target without ending the run; partial results are kept.
+
+## Version notes (banner-guided hints)
+
+`"version_notes"` in the config maps the product and version nmap reports to advice. Nothing is run: the notes
+appear in the console summary, `manual_commands.md`, `index.html` and `summary.json` (`version_notes`).
+
+```json
+"version_notes": [
+  {"product": "^ProFTPD", "version": "^1\\.3\\.[0-5]",
+   "note": "ProFTPD 1.3.x up to 1.3.5: check whether mod_copy is enabled (CVE-2015-3306)."}
+]
+```
+
+- `product` and `version` are regular expressions (`product` ignores case; `version` is optional).
+- `note` is at most 300 characters. A bad regex or an unknown key makes the config fail to load.
+- A note only says what to check. Confirm the version and whether the service is exposed by hand.
+- JSON files in a directory given with `--add-plugins-dir` can add their own notes.
+

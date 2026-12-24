@@ -267,6 +267,9 @@ def write_reports(t, cherrytree: bool = False) -> None:
         man += [f"## {_md(plugin)} ({port})", "", "```", sanitize(cmd, 1000), "```", ""]
     if not t.manual:
         man.append("_none_")
+    if t.notes:
+        man += ["", "## Notes from product and version (advisory: confirm the version and exposure by hand)", ""]
+        man += [f"- {_md(port)}: {_md(note)}" for port, note in t.notes]
     fsutil.write_text(t.reportdir / "manual_commands.md", "\n".join(man) + "\n")
 
     # ---- notes stubs (append-only; never touches your own notes) ---------
@@ -290,6 +293,7 @@ def write_reports(t, cherrytree: bool = False) -> None:
         "findings": _structured(t),
         "next_steps": [{"severity": s, "finding": d, "advice": a, "count": n} for s, d, a, n in next_steps(t)],
         "hostnames": [{"name": h, "source": src} for h, src in sorted(t.leads.items())],
+        "version_notes": [{"port": port, "note": note} for port, note in t.notes],
         "commands": [{"name": r.name, "status": r.status, "rc": r.rc, "seconds": round(r.secs, 1)}
                      for r in t.results],
         "complete": not (unfinished or pending),
@@ -446,6 +450,10 @@ def _html_target(t, svcs, now, changes) -> str:
     out.append("<h2 id=\"manual\">Suggested manual commands</h2><p class=\"mut\">Not executed by HongRecon.</p>"
                "<table><thead><tr><th>Plugin</th><th>Port</th><th>Command</th></tr></thead>"
                f"<tbody>{mrows or '<tr><td colspan=3>none</td></tr>'}</tbody></table>")
+    if t.notes:
+        out.append("<h2 id=\"notes\">Notes from product and version</h2><p class=\"mut\">Advisory only: confirm "
+                   "the version and whether it is exposed, by hand.</p><ul>"
+                   + "".join(f"<li><b>{_e(port)}</b> {_e(note)}</li>" for port, note in t.notes) + "</ul>")
     return _page(f"HongRecon - {t.address}", "".join(out))
 
 

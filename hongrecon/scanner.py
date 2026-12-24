@@ -688,6 +688,12 @@ class Recon:
             lookup = searchsploit_command(s["product"], s["version"])
             if lookup:
                 t.manual.append(("searchsploit", f"{s['proto']}/{s['port']}", lookup))
+            for vn in getattr(self.cfg, "version_notes", ()):
+                if s["product"] and vn.product.search(s["product"]) \
+                        and (vn.version is None or vn.version.search(s["version"])):
+                    note = (f"{s['port']}/{s['proto']}", vn.note)
+                    if note not in t.notes:
+                        t.notes.append(note)
             web = svc in ("http", "https")
             if web:
                 t.web_services.append((s, svc))
@@ -1096,6 +1102,12 @@ class Recon:
                 log.raw("  NEXT STEPS (by hand)", "bold")
                 for sv, d, a in steps[:6]:
                     line = f"  {ARROW} {d}: {a}"
+                    log.raw(line if len(line) <= width else line[: width - 1] + "…", "dim")
+            if t.notes:
+                log.raw("")
+                log.raw("  NOTES FROM PRODUCT AND VERSION (confirm by hand)", "bold")
+                for port, note in t.notes[:6]:
+                    line = f"  {ARROW} {port}: {note}"
                     log.raw(line if len(line) <= width else line[: width - 1] + "…", "dim")
             problems = command_problems(t)
             if problems:

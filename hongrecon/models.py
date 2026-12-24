@@ -97,6 +97,7 @@ class Target:
         self.findings = []        # (source, description, line)
         self.severities = {}      # finding description -> high | medium | info (set by the scanner)
         self.manual = []          # (plugin, port, command)
+        self.notes = []           # (port, note): advice for the product and version a service reported
         self.results = []         # runner.Result
         self.vhosts = set()       # hostnames sent as Host header to web services
         self.web_services = []    # (service dict, normalised name) for http/https

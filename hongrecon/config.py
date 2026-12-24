@@ -38,7 +38,7 @@ BASE_PLACEHOLDERS = frozenset({
     "host", "hosthdr", "username", "password", "domain",
 })
 CONFIDENCES = ("confirmed", "likely", "possible")
-TOP_KEYS = {"wordlists", "aliases", "port_hints", "patterns", "plugins", "exam", "profiles"}
+TOP_KEYS = {"wordlists", "aliases", "port_hints", "patterns", "plugins", "exam", "profiles", "version_notes"}
 
 # conservative defaults for --exam; override under "exam" in the config and check your exam guide
 DEFAULT_BANNED_TOOLS = frozenset({"msfconsole", "msfvenom", "msfdb", "sqlmap", "nessus", "nessuscli",
@@ -73,6 +73,14 @@ class Pattern:
     once: bool = False         # a state of the service: report once per port, not per line
     confidence: str = "likely"  # confirmed (tool output proves it) | likely | possible (needs a manual look)
     advice: str = ""           # what to do next by hand; shown in the reports
+
+
+@dataclass(frozen=True)
+class VersionNote:
+    """Advice for a product/version nmap reported (a banner-guided hint; nothing is run)."""
+    product: "re.Pattern"
+    version: object          # compiled regex, or None for any version
+    note: str
 
 
 @dataclass(frozen=True)
@@ -141,6 +149,7 @@ class Config:
     exam_banned_tools: frozenset = field(default_factory=lambda: DEFAULT_BANNED_TOOLS)
     exam_banned_tags: frozenset = field(default_factory=lambda: DEFAULT_BANNED_TAGS)
     profiles: dict = field(default_factory=dict)
+    version_notes: list = field(default_factory=list)
 
 
 def validate_option_value(value: str) -> Optional[str]:
@@ -276,7 +285,7 @@ def load(path, allow_shell: bool = False, extra_files=()) -> Config:
 
     wl_raw, aliases, hints = {}, {}, {}
     exam_raw, profiles_raw = {}, {}
-    raw_pats, plugin_raw = [], {}
+    raw_pats, plugin_raw, raw_notes = [], {}, []
     for src, data in sources:
         tag = src.name
         for key, store, label in (("wordlists", wl_raw, "wordlists"),
@@ -293,6 +302,11 @@ def load(path, allow_shell: bool = False, extra_files=()) -> Config:
                 errors.append(f"{tag}: {key} must be an object")
             else:
                 store.update(val)
+        notes = data.get("version_notes", [])
+        if isinstance(notes, list):
+            raw_notes += [(tag, i, n) for i, n in enumerate(notes)]
+        else:
+            errors.append(f"{tag}: version_notes must be a list")
         pats = data.get("patterns", [])
         if isinstance(pats, list):
             raw_pats += [(tag, i, p) for i, p in enumerate(pats)]
@@ -358,6 +372,25 @@ def load(path, allow_shell: bool = False, extra_files=()) -> Config:
         try:
             patterns.append(Pattern(p["description"], re.compile(p["regex"]), severity,
                                     p.get("once", False), confidence, p.get("advice", "")))
+        except re.error as exc:
+            errors.append(f"{where}: bad regex ({exc})")
+
+    # banner-guided notes
+    version_notes = []
+    for tag, i, n in raw_notes:
+        where = f"{tag}.version_notes[{i}]"
+        if not (isinstance(n, dict) and set(n) <= {"product", "version", "note"}
+                and isinstance(n.get("product"), str) and isinstance(n.get("note"), str)
+                and isinstance(n.get("version", ""), str)):
+            errors.append(f"{where}: needs string 'product' and 'note' (optional 'version' regex)")
+            continue
+        if len(n["note"]) > 300 or len(n["product"]) > 100 or len(n.get("version", "")) > 100:
+            errors.append(f"{where}: note longer than 300 or a regex longer than 100 characters")
+            continue
+        try:
+            version_notes.append(VersionNote(re.compile(n["product"], re.I),
+                                             re.compile(n["version"]) if n.get("version") else None,
+                                             n["note"]))
         except re.error as exc:
             errors.append(f"{where}: bad regex ({exc})")
 
@@ -557,4 +590,4 @@ def load(path, allow_shell: bool = False, extra_files=()) -> Config:
         raise ConfigError("\n".join(f"  - {e}" for e in errors))
     return Config(str(path), [str(s) for s, _ in sources], wordlists, wl_exists,
                   dict(aliases), dict(hints), patterns, plugins,
-                  frozenset(banned_tools), frozenset(banned_tags), profiles)
+                  frozenset(banned_tools), frozenset(banned_tags), profiles, version_notes)
