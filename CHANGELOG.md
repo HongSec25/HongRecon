@@ -55,6 +55,8 @@ runs: see the notes at the end for what has and has not been verified.
   every discovery path goes through.
 
 ### Fixed
+- The console summary no longer leaves commands on silent UDP ports out of its "ok" count (it showed 28 while
+  the report showed 30).
 - A service nmap cannot identify (custom FTP banner) shows its banner in the services table and is no longer
   re-probed by the version retry, which cannot help.
 - An open port that answers without a product or version is probed once more with `--version-intensity 9`

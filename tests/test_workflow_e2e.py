@@ -410,10 +410,11 @@ def test_failures_on_silent_udp_ports_do_not_count_as_not_completed(tmp_path, ca
     t.services = [{"proto": "udp", "port": 161, "name": "snmp", "service": "snmp", "tunnel": "",
                    "product": "", "version": "", "unconfirmed": True}]
     t.results = [Result("udp_161_snmpwalk", 1, 9.0, "snmpbulkwalk ...", "failed"),
+                 Result("udp_161_onesixtyone", 0, 1.0, "onesixtyone ...", "ok"),
                  Result("tcp_21_nmap-ftp", 0, 1.0, "nmap ...", "ok")]
     recon.print_summary([t])
     out = capsys.readouterr().out
-    assert "1 command(s) ok" in out and "not completed" not in out
+    assert "2 command(s) ok" in out and "not completed" not in out      # ok counts all; only failures are skipped
 
 
 def test_finding_text_has_no_nmap_script_decoration(tmp_path):

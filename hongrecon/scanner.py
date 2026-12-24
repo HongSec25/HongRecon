@@ -1016,8 +1016,9 @@ class Recon:
 
         for t in targets:
             silent = tuple(f"udp_{p.split('/')[0]}_" for p in t.no_reply())   # no reply is expected there
-            c = Counter(r.status for r in t.results if not r.name.startswith(silent))
-            bad = c["failed"] + c["timeout"] + c["truncated"] + c["interrupted"]
+            c = Counter(r.status for r in t.results)
+            quiet_bad = Counter(r.status for r in t.results if not r.name.startswith(silent))
+            bad = quiet_bad["failed"] + quiet_bad["timeout"] + quiet_bad["truncated"] + quiet_bad["interrupted"]
             partial = partial or bool(c["interrupted"] or c["timeout"])
             svcs = sorted(t.confirmed(), key=lambda x: (x["proto"], x["port"]))
             by_sev = Counter(sev_of.get(d, "info") for _s, d, _x in t.findings)
