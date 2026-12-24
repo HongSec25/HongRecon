@@ -81,3 +81,33 @@ def test_tcp_port_that_goes_silent_in_the_detail_scan_is_flagged_and_still_check
     asyncio.run(recon.detail(t, "tcp", [21, 22], "tcp_full_live1"))
     assert t.lost == {"21/tcp"}
     assert sorted(seen) == [21, 22]
+
+
+def test_open_port_without_a_version_is_probed_once_more(tmp_path):
+    first = ('<?xml version="1.0"?><nmaprun><host><ports>'
+             '<port protocol="tcp" portid="21"><state state="open"/><service name="ftp"/></port>'
+             '<port protocol="tcp" portid="22"><state state="open"/><service name="ssh" product="OpenSSH"/></port>'
+             '</ports></host></nmaprun>')
+    second = ('<?xml version="1.0"?><nmaprun><host><ports>'
+              '<port protocol="tcp" portid="21"><state state="open"/>'
+              '<service name="ftp" product="ProFTPD"/></port></ports></host></nmaprun>')
+    runs = []
+
+    class FakeRunner:
+        async def run(self, t, name, argv, **kw):
+            runs.append(argv)
+            Path(argv[argv.index("-oX") + 1]).write_text(second if "--version-intensity" in argv else first,
+                                                         encoding="utf-8")
+            return Result(name, 0, 0.0, "nmap", "ok")
+
+    t = Target("10.0.0.1", tmp_path)
+    recon = Recon.__new__(Recon)
+    recon.cfg, recon.runner, recon.plugins, recon.syn = CFG, FakeRunner(), [], "-sS"
+    recon.opts = SimpleNamespace(timing=4, nmap_extra=[], vhost_discovery=True, only=[],
+                                 plugin_options={}, triggers=False)
+    got = []
+    recon.dispatch = lambda t, services: got.extend(services)
+    asyncio.run(recon.detail(t, "tcp", [21, 22], "tcp_full_live1"))
+    retry = [a for a in runs if "--version-intensity" in a]
+    assert len(retry) == 1 and retry[0][retry[0].index("-p") + 1] == "21"
+    assert {s["port"]: s["product"] for s in got} == {21: "ProFTPD", 22: "OpenSSH"}

@@ -36,12 +36,15 @@ _SEV_ORDER = {"high": 0, "medium": 1, "info": 2}
 _SEV_LABEL = {"high": "HIGH", "medium": "MED", "info": "INFO"}
 _SEV_STYLE = {"high": "high", "medium": "med", "info": "low"}
 _SRC_RE = re.compile(r"^(tcp|udp)_(\d+)_(.+)$")
+_SCRIPT_RE = re.compile(r"^\|[_ ]?([A-Za-z0-9][\w.-]*):(?:\s|$)")   # top-level nmap script line
 
 
 def finding_where(source: str) -> str:
     """'tcp_8080_whatweb' -> '8080/tcp whatweb'; 'tcp_quick_detail@21/tcp' -> '21/tcp tcp_quick_detail'."""
     scan, at, port = source.partition("@")
     if at:
+        if port.startswith("host:"):
+            return f"host {port[5:]}"        # a host-level nmap script: name the script
         return f"{port} {scan}"
     m = _SRC_RE.match(source)
     return f"{m.group(2)}/{m.group(1)} {m.group(3)}" if m else source
@@ -457,6 +460,7 @@ class Recon:
         port = [key]          # port scans cover many ports: follow nmap's own port lines
         host_section = [False]
         prev = [""]           # previous output line: the title above an nmap "State: VULNERABLE"
+        script = [""]         # nmap script whose output we are reading
 
         def check(line: str) -> None:
             if key is None:
@@ -467,6 +471,10 @@ class Recon:
                 elif line.startswith("Host script results"):
                     port[0] = None
                     host_section[0] = True
+            if key is None:
+                m = _SCRIPT_RE.match(line)
+                if m:
+                    script[0] = m.group(1)
             if getattr(self.opts, "vhost_discovery", False):
                 for host in lead_names(line, t.address):
                     self.on_lead(t, host, source)
@@ -486,7 +494,7 @@ class Recon:
                     if key is None and port[0]:
                         where = f"{source}@{port[0][1]}/{port[0][0]}"
                     elif key is None and host_section[0]:
-                        where = f"{source}@host"          # a host-level script, not a port
+                        where = f"{source}@host" + (f":{script[0]}" if script[0] else "")   # not a port
                     if t.add_finding(where, p.description, text, once, p.severity, p.confidence):
                         tag = {"high": "HIGH ", "medium": "MED  "}.get(p.severity, "")
                         log("find", t.address, f"{tag}{p.description} ({finding_where(where)}): {text}")
@@ -603,6 +611,8 @@ class Recon:
             confirmed = {s["port"] for s in services}
             services += [{**s, "unconfirmed": True} for s in parse_xml(xml, proto, True)
                          if s["port"] not in confirmed]
+        if proto == "tcp" and not parent.endswith("_versions"):
+            services = await self.retry_versions(t, ports, services, parent)
         if proto == "tcp" and services:
             # found open, then not answering the detail scan: keep it for port-based plugins
             gone = [p for p in ports if p not in {s["port"] for s in services}]
@@ -616,6 +626,23 @@ class Recon:
                         for p in ports]
         self.dispatch(t, services)
         t.checked.update((proto, p) for p in ports)
+
+    async def retry_versions(self, t, ports, services, parent):
+        """Open ports that answered without a product or version (a slow banner under load):
+        probe just those once more with nmap's most thorough version detection."""
+        blank = sorted(s["port"] for s in services
+                       if not s["product"] and not s["version"] and s["name"] != "tcpwrapped")[:10]
+        if not blank:
+            return services
+        name = f"{parent}_versions"
+        xml = t.scandir / f"{name}.xml"
+        argv = ["nmap", self.syn, *self._nmap_common(t), "-sV", "--version-intensity", "9",
+                "-p", ",".join(map(str, blank)), "-oX", str(xml), t.address]
+        res = await self.runner.run(t, name, argv, priv=True, prio=0, matcher=self.matcher(t, name))
+        t.results.append(res)
+        better = {s["port"]: s for s in parse_xml(xml, "tcp") if s["product"] or s["version"]}
+        return [{**s, **{k: better[s["port"]][k] for k in ("name", "tunnel", "product", "version")}}
+                if s["port"] in better else s for s in services]
 
     # ---- enumeration ------------------------------------------------------
     def normalize(self, s: dict) -> str:
@@ -1015,6 +1042,9 @@ class Recon:
             if t.no_reply():
                 log.raw("")
                 log.raw("  no reply (open or filtered): " + ", ".join(t.no_reply()[:20]), "dim")
+                log.raw("  UDP often gets no answer when it is filtered, so this is not a tool failure"
+                        + ("; for 161/udp try by hand: snmpwalk -v2c -c public " + t.address
+                           if "161/udp" in t.no_reply() else ""), "dim")
 
             if pending:
                 partial = True

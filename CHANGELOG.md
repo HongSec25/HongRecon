@@ -48,6 +48,10 @@ runs: see the notes at the end for what has and has not been verified.
   every discovery path goes through.
 
 ### Fixed
+- An open port that answers without a product or version is probed once more with `--version-intensity 9`
+  (`<scan>_versions`); a slow banner no longer leaves it blank.
+- Findings from nmap host-level scripts name the script (`host smb2-security-mode`) instead of the scan.
+- The summary explains that silent UDP ports are usually filtered, and suggests a manual `snmpwalk` for 161/udp.
 - Finding text no longer starts with nmap's `|` / `|_` script decoration (e.g. the SMB signing finding).
 - A TCP port found open in discovery but silent in the detail scan (host dropped off or rate-limiting) is now
   warned about in the summary and still gets its port-based checks, instead of silently losing its version.

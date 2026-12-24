@@ -67,7 +67,7 @@ def test_real_signing_line_is_located_at_the_host(tmp_path):
     for line in ("139/tcp open  netbios-ssn Samba smbd 4", "Host script results:",
                  "| smb2-security-mode:", "|   3:1:1:", "|_    Message signing enabled but not required"):
         check(line)
-    assert [(f[1], f.port) for f in t.findings] == [("SMB signing disabled / not required", "host")]
+    assert [(f[1], f.port) for f in t.findings] == [("SMB signing disabled / not required", "host:smb2-security-mode")]
 
 
 def test_findings_from_the_real_run_are_one_per_port_and_kind(tmp_path):
