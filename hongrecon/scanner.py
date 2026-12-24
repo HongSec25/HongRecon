@@ -476,8 +476,8 @@ class Recon:
                     self.on_community(t, key, m.group(2))
             for p in patterns:
                 if p.regex.search(line):
-                    text = sanitize(line, 300)
-                    body = line.strip().lstrip("|_ \t")
+                    body = line.strip().lstrip("|_ \t")        # drop nmap's "|_" script decoration
+                    text = sanitize(body if body else line, 300)
                     title = prev[0].strip().lstrip("|_ \t")
                     if body.startswith("State:") and title and not title.endswith(":"):
                         text = sanitize(f"{title} - {body}", 300)       # which vulnerability, not just "State"

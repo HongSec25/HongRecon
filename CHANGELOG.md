@@ -48,6 +48,7 @@ runs: see the notes at the end for what has and has not been verified.
   every discovery path goes through.
 
 ### Fixed
+- Finding text no longer starts with nmap's `|` / `|_` script decoration (e.g. the SMB signing finding).
 - A TCP port found open in discovery but silent in the detail scan (host dropped off or rate-limiting) is now
   warned about in the summary and still gets its port-based checks, instead of silently losing its version.
 - An nmap `State: VULNERABLE` finding now carries the vulnerability title from the line above it, so two

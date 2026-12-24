@@ -399,7 +399,7 @@ def test_state_line_without_a_title_is_kept_as_it_is(tmp_path):
     check = recon.matcher(t, "tcp_80_nmap-http", ("tcp", 80))
     check("|   VULNERABLE:")
     check("|     State: VULNERABLE")
-    assert [f[2] for f in t.findings] == ["|     State: VULNERABLE"]
+    assert [f[2] for f in t.findings] == ["State: VULNERABLE"]
 
 
 def test_failures_on_silent_udp_ports_do_not_count_as_not_completed(tmp_path, capsys):
@@ -414,3 +414,9 @@ def test_failures_on_silent_udp_ports_do_not_count_as_not_completed(tmp_path, ca
     recon.print_summary([t])
     out = capsys.readouterr().out
     assert "1 command(s) ok" in out and "not completed" not in out
+
+
+def test_finding_text_has_no_nmap_script_decoration(tmp_path):
+    recon, t = recon_for(tmp_path)
+    recon.matcher(t, "tcp_full_live1_detail", None)("|_    Message signing enabled but not required")
+    assert [f[2] for f in t.findings] == ["Message signing enabled but not required"]
