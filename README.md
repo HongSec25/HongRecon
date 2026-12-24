@@ -110,6 +110,24 @@ null session), it is added to the finding as corroboration (`also_seen_in`) and 
 step. One tool repeating itself never raises it. The reports end each finding kind with a **next step**
 to do by hand (patterns carry an optional `"advice"`); nothing in them is run.
 
+### A host with many services (HTB Academy "Footprinting"-style labs)
+
+```bash
+sudo .venv/bin/python -m hongrecon 10.129.x.x --hostname inlanefreight.htb -o results
+```
+
+- Services with a plugin: FTP, SMB, NFS, DNS, SMTP, IMAP/POP3, SNMP, MySQL, MSSQL, Oracle TNS, IPMI,
+  SSH, rsync, RDP, WinRM. Run as root (`sudo`) for UDP: SNMP, IPMI, NTP, IKE, TFTP and NetBIOS are UDP.
+- **DNS** needs a domain: give it with `--hostname` (a zone transfer and `dnsrecon` start for it). Hostnames
+  in certificates, SMB/LDAP info and redirects are picked up automatically.
+- **SNMP** with a custom community string: UDP gives no reply to a wrong string, so the port is listed as
+  "open or filtered"; `onesixtyone` finds the string and `snmpbulkwalk` then walks with it.
+- Checks that need credentials (mail login, MySQL/MSSQL/Oracle logins, authenticated SMB) are not
+  automated: HongRecon enumerates, it does not guess passwords. Once you have credentials,
+  `--username` / `--password-file` enable the SMB/RPC checks; the others are in `manual_commands.md`.
+- A UDP port missing from the results is often a lost reply: check `scans/udp_key.txt` and
+  `scans/udp_top.txt`, and rerun with `--udp-ports 100` or `-p U:161`.
+
 ## Console
 
 Run `hongrecon` with no arguments on a terminal (or `hongrecon --interactive`, same as `--console`) for an

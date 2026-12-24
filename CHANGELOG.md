@@ -48,6 +48,12 @@ runs: see the notes at the end for what has and has not been verified.
   every discovery path goes through.
 
 ### Fixed
+- UDP discovery missed services that are not in nmap's top-20 UDP ports (IPMI on 623 never appeared).
+  A second UDP scan now always covers 53, 69, 123, 137, 161, 500, 623 and 1434 with `--max-retries 3`
+  (UDP replies are easily lost on a VPN); it is skipped with `--no-udp`.
+- SNMP hosts with a non-default community string produced an empty walk: `snmpwalk` only tried `public`.
+  Community strings found by `onesixtyone` now get their own walk (each once, at most 3 per target,
+  only clean values).
 - SNMP checks ignored the discovered port: `onesixtyone` now gets `-p {port}` and `snmpwalk` uses
   `host:port`, so SNMP on a non-standard port is no longer probed on 161.
 - `--verify` crashed on a manifest that was not valid UTF-8. The scan summary now prints the manifest's

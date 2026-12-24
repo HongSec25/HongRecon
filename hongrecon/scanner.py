@@ -14,7 +14,7 @@ from contextlib import AsyncExitStack
 from urllib.parse import urlsplit
 
 from . import compat, fsutil
-from .config import Config, Plugin
+from .config import Config, Plugin, validate_option_value
 from .manifest import manifest_digest, write_manifest
 from .models import Target
 from .nmapxml import parse as parse_xml
@@ -24,6 +24,11 @@ from .targets import HOST_RE
 from .topports import compress, top_tcp_ports
 from .ui import ARROW, SEP, log, rule, sanitize, table, term_width
 
+# UDP services that have enumeration plugins but are not all in nmap's top-20 UDP list (IPMI, for one).
+# Scanned in addition to the top ports, with more retries: UDP replies are easily lost on a VPN.
+KEY_UDP_PORTS = "53,69,123,137,161,500,623,1434"
+MAX_COMMUNITIES = 3        # SNMP community strings found by onesixtyone that get their own walk
+_COMMUNITY_RE = re.compile(r"^(\d{1,3}(?:\.\d{1,3}){3}) \[([A-Za-z0-9_.@!#%^&*+=:,-]{1,40})\]")
 MAX_AUTO_VHOSTS = 6
 MAX_AUTO_DOMAINS = 2     # each one starts heavy plugins, and redirects are attacker-controlled
 _SECOND_LEVEL = {"ac", "co", "com", "edu", "gov", "net", "org"}
@@ -464,6 +469,10 @@ class Recon:
             if getattr(self.opts, "vhost_discovery", False):
                 for host in lead_names(line, t.address):
                     self.on_lead(t, host, source)
+            if key is not None and source.endswith("_onesixtyone"):
+                m = _COMMUNITY_RE.match(line.strip())
+                if m:
+                    self.on_community(t, key, m.group(2))
             for p in patterns:
                 if p.regex.search(line):
                     text = sanitize(line, 300)
@@ -486,6 +495,20 @@ class Recon:
         if t.add_lead(host, source):
             log("info", t.address, f"hostname {host} (from {finding_where(source)})")
             self.add_vhost(t, host)
+
+    def on_community(self, t: Target, key, community: str) -> None:
+        """onesixtyone found a community string: walk the MIB with it (the default walk only tries
+        'public'). At most MAX_COMMUNITIES per target, each once, and never one that looks like an option."""
+        if community == "public" or community.startswith("-") or community in t.communities \
+                or len(t.communities) >= MAX_COMMUNITIES:
+            return
+        plugin = next((p for p in self.plugins if p.name == "snmpwalk"), None)
+        entry = next((x for x in t.services if (x["proto"], x["port"]) == key), None)
+        if plugin is None or entry is None or validate_option_value(community):
+            return
+        t.communities.add(community)
+        log("info", t.address, f"SNMP community string {community!r} found: walking the MIB with it")
+        self.spawn(t, self.run_plugin(t, plugin, entry, entry["service"], overrides={"community": community}))
 
     def on_finding(self, t: Target, description: str, key) -> None:
         """Launch plugins that declared `triggered_by` this finding, for this service only."""
@@ -732,7 +755,8 @@ class Recon:
             self._hint_logged.add(key)
             log("info", "plugins", message)
 
-    async def run_plugin(self, t: Target, p: Plugin, s: dict, svc: str, host=None, domain=None) -> None:
+    async def run_plugin(self, t: Target, p: Plugin, s: dict, svc: str, host=None, domain=None,
+                         overrides=None) -> None:
         proto, port = s["proto"], s["port"]
         vhost = host is not None
         host = host or t.address
@@ -741,12 +765,15 @@ class Recon:
             name += "_vh-" + re.sub(r"[^a-z0-9.-]", "_", host)
         if domain:
             name += "_dom-" + re.sub(r"[^a-z0-9.-]", "_", domain)
+        if overrides:         # e.g. a community string found by another tool: its own run name
+            name += "_" + "_".join(f"{k}-{re.sub(r'[^A-Za-z0-9.-]', '_', v)}" for k, v in sorted(overrides.items()))
 
         if name in t.launched:         # one choke point for every path that can start a plugin
             return
         given = self.opts.plugin_options.get(p.name, {})
         values = {o.name: o.default for o in p.options}
         values.update(given)
+        values.update(overrides or {})
         if domain:
             values.update({o.name: domain for o in p.options
                            if o.auto == "domain" and not given.get(o.name)})
@@ -856,6 +883,9 @@ class Recon:
                     full += ["--min-rate", str(o.min_rate)]
                 self.spawn(t, self.discover(t, "tcp_full", full, "tcp", prio=1, stream=True))
             if udp_allowed:
+                self.spawn(t, self.discover(
+                    t, "udp_key", ["-sU", *common, "-p", KEY_UDP_PORTS, "--open", "--max-retries", "3"],
+                    "udp", allow_filtered=True, prio=1))
                 self.spawn(t, self.discover(
                     t, "udp_top",
                     ["-sU", *common, "--top-ports", str(o.udp_ports), "--open", "--max-retries", "2"],

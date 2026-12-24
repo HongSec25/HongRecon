@@ -103,6 +103,7 @@ class Target:
         self.triggered = set()    # (plugin, proto, port) already launched by a finding
         self.leads = {}           # hostname -> where it was seen (cross-tool discoveries)
         self._find_keys = {}      # dedupe key -> the Finding it belongs to
+        self.communities = set()  # SNMP community strings already walked
         self.hostwide = set()     # (plugin, domain, vhost) of host-wide plugins already started
         self.quiet = set()        # run names where printing nothing is a normal result
         self.launched = set()     # plugin run names already started (duplicate guard)

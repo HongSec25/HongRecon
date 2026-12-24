@@ -252,3 +252,87 @@ def test_interrupted_scan_writes_reports_and_a_verifiable_manifest(tmp_path, cap
     assert (out / "index.html").is_file()
     count, problems = verify(out / "10.0.0.5")
     assert problems == [] and count >= 4
+
+
+# ---- UDP coverage and SNMP community feedback (HTB "Footprinting" lab style hosts) ------------------------
+def test_dry_run_scans_the_key_udp_ports_as_well_as_the_top_ports(tmp_path, capsys):
+    """IPMI (623) is not in nmap's top-20 UDP list, so it needs its own probe."""
+    out = tmp_path / "r"
+    rc, _o, _e = run(["127.0.0.1", "--dry-run", "--no-full", "-o", str(out)], capsys)
+    assert rc == 0
+    log = (out / "127.0.0.1" / "commands.log").read_text(encoding="utf-8")
+    key = next(line for line in log.splitlines() if " udp_key:" in line)
+    assert "-sU" in key and "623" in key and "161" in key and "--max-retries 3" in key
+    assert " udp_top:" in log                                          # the top ports are still scanned
+
+
+def test_key_udp_scan_is_skipped_with_no_udp(tmp_path, capsys):
+    out = tmp_path / "r"
+    run(["127.0.0.1", "--dry-run", "--no-full", "--no-udp", "-o", str(out)], capsys)
+    log = (out / "127.0.0.1" / "commands.log").read_text(encoding="utf-8")
+    assert "udp_key" not in log and "udp_top" not in log
+
+
+def snmp_recon(tmp_path):
+    recon, t = recon_for(tmp_path)
+    t.services = [{"proto": "udp", "port": 161, "name": "snmp", "service": "snmp", "tunnel": "",
+                   "product": "", "version": "", "unconfirmed": True}]
+    started = []
+
+    class FakeRunner:
+        env = {}
+
+        async def run(self, tt, name, argv, **kw):
+            started.append((name, argv))
+            return SimpleNamespace(name=name, rc=0, secs=0, cmd="x", status="ok")
+
+    recon.runner = FakeRunner()
+    recon.secrets = ()
+    recon.creds = {"username": None, "password": None, "domain": "WORKGROUP"}
+    recon._glimits, recon._tlimits = {}, {}
+    return recon, t, started
+
+
+def test_community_string_found_by_onesixtyone_is_walked(tmp_path):
+    recon, t, started = snmp_recon(tmp_path)
+    tasks = []
+    recon.spawn = lambda tt, coro: tasks.append(coro)
+    check = recon.matcher(t, "udp_161_onesixtyone", ("udp", 161))
+    check("10.0.0.5 [backup] Linux ubuntu 5.4.0 #1 SMP")
+    check("10.0.0.5 [backup] Linux ubuntu 5.4.0 #1 SMP")              # printed twice: one walk
+    check("10.0.0.5 [public] Linux ubuntu")                           # the default walk already uses it
+    assert len(tasks) == 1 and t.communities == {"backup"}
+
+    async def go():
+        await tasks[0]
+
+    asyncio.run(go())
+    (name, argv), = started
+    assert name == "udp_161_snmpwalk_community-backup"
+    assert argv[argv.index("-c") + 1] == "backup" and argv[-1] == "10.0.0.5:161"
+
+
+@pytest.mark.parametrize("hostile", ["-v3", "--help", "a b", "x" * 60, "a;rm", "$(id)"])
+def test_hostile_community_strings_are_ignored(tmp_path, hostile):
+    recon, t, _started = snmp_recon(tmp_path)
+    tasks = []
+    recon.spawn = lambda tt, coro: tasks.append(coro)
+    recon.matcher(t, "udp_161_onesixtyone", ("udp", 161))(f"10.0.0.5 [{hostile}] Linux")
+    assert tasks == [] and not t.communities
+
+
+def test_community_walks_are_capped(tmp_path):
+    recon, t, _started = snmp_recon(tmp_path)
+    tasks = []
+    recon.spawn = lambda tt, coro: (tasks.append(1), coro.close())
+    for i in range(10):
+        recon.on_community(t, ("udp", 161), f"comm{i}")
+    assert len(tasks) == 3 and len(t.communities) == 3
+
+
+def test_only_onesixtyone_output_can_start_a_community_walk(tmp_path):
+    recon, t, _started = snmp_recon(tmp_path)
+    tasks = []
+    recon.spawn = lambda tt, coro: tasks.append(coro)
+    recon.matcher(t, "udp_161_nmap-whatever", ("udp", 161))("10.0.0.5 [evil] Linux")
+    assert tasks == []
