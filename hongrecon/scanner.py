@@ -603,6 +603,13 @@ class Recon:
             confirmed = {s["port"] for s in services}
             services += [{**s, "unconfirmed": True} for s in parse_xml(xml, proto, True)
                          if s["port"] not in confirmed]
+        if proto == "tcp" and services:
+            # found open, then not answering the detail scan: keep it for port-based plugins
+            gone = [p for p in ports if p not in {s["port"] for s in services}]
+            if gone:
+                t.lost.update(f"{p}/tcp" for p in gone)
+                services += [{"proto": proto, "port": p, "name": "", "tunnel": "", "product": "",
+                              "version": ""} for p in gone]
         if not services:   # detail scan failed: still run port-based plugins
             services = [{"proto": proto, "port": p, "name": "", "tunnel": "", "product": "",
                          "version": "", **({"unconfirmed": True} if proto == "udp" else {})}
@@ -998,6 +1005,12 @@ class Recon:
                 log.raw("  no open ports found" + (" before the scan stopped" if stopped else ""), "warn")
                 if not stopped:
                     log.raw("  if you expected some: is the target still running, and the VPN connected?", "dim")
+
+            if t.lost:
+                log.raw("")
+                log.raw("  open in discovery but silent in the detail scan: " + ", ".join(sorted(t.lost)), "warn")
+                log.raw("  versions are missing for these: the host may have dropped off or be rate-limiting; "
+                        "rescan them (nmap -sV -p <ports>)", "dim")
 
             if t.no_reply():
                 log.raw("")

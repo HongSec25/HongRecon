@@ -58,3 +58,26 @@ def test_silent_udp_ports_are_probed_but_not_called_open(tmp_path):
     data = json.loads((t.reportdir / "summary.json").read_text(encoding="utf-8"))
     assert [s["port"] for s in data["services"]] == [161]
     assert data["no_reply_ports"] == ["53/udp"]
+
+
+def test_tcp_port_that_goes_silent_in_the_detail_scan_is_flagged_and_still_checked(tmp_path):
+    xml = ('<?xml version="1.0"?><nmaprun><host><ports>'
+           '<port protocol="tcp" portid="22"><state state="open"/><service name="ssh" product="OpenSSH"/></port>'
+           '<port protocol="tcp" portid="21"><state state="filtered"/><service name="ftp"/></port>'
+           '</ports></host></nmaprun>')
+
+    class FakeRunner:
+        async def run(self, t, name, argv, **kw):
+            Path(argv[argv.index("-oX") + 1]).write_text(xml, encoding="utf-8")
+            return Result(name, 0, 0.0, "nmap", "ok")
+
+    t = Target("10.0.0.1", tmp_path)
+    recon = Recon.__new__(Recon)
+    recon.cfg, recon.runner, recon.plugins, recon.syn = CFG, FakeRunner(), [], "-sS"
+    recon.opts = SimpleNamespace(timing=4, nmap_extra=[], vhost_discovery=True, only=[],
+                                 plugin_options={}, triggers=False)
+    seen = []
+    recon.dispatch = lambda t, services: seen.extend(s["port"] for s in services)
+    asyncio.run(recon.detail(t, "tcp", [21, 22], "tcp_full_live1"))
+    assert t.lost == {"21/tcp"}
+    assert sorted(seen) == [21, 22]
