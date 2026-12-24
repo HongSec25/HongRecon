@@ -25,9 +25,9 @@ Generated from `hongrecon/data/plugins.json` by `python -m hongrecon.plugindocs 
 | `sslscan` | on | https?, ldaps?, imap, pop3, smtp, ftp | sslscan | default, safe, tls | TLS protocols, ciphers and certificate for TLS-wrapped services. |
 | `winrm-detect` | on | any service on 5985,5986 (tcp) | curl | default, safe, winrm | Probe /wsman on the standard WinRM ports (nmap often labels them plain http). |
 | `nmap-smb` | on | smb | nmap | default, safe, smb | SMB OS discovery, protocols, signing, shares and users. |
-| `enum4linux-ng` | on | smb on 139,445 | enum4linux-ng | default, safe, smb | Full SMB/RPC enumeration: users, groups, shares, password policy. |
-| `smbclient-list` | on | smb | smbclient | default, safe, smb | List SMB shares with a null session. |
-| `smbmap` | on | smb | smbmap | default, safe, smb | SMB share permissions with a null session. |
+| `enum4linux-ng` | on | smb on 139,445 | enum4linux-ng | default, safe, smb | Full SMB/RPC enumeration: users, groups, shares, password policy. (once per host) |
+| `smbclient-list` | on | smb | smbclient | default, safe, smb | List SMB shares with a null session. (once per host) |
+| `smbmap` | on | smb | smbmap | default, safe, smb | SMB share permissions with a null session. (once per host) |
 | `nmap-ftp` | on | ftp | nmap | default, ftp, safe | FTP anonymous login, system type and bounce check. |
 | `nmap-ssh` | on | ssh | nmap | default, safe, ssh | SSH algorithms, authentication methods and host keys. |
 | `nmap-smtp` | on | smtp | nmap | default, safe, smtp | SMTP commands, open relay and NTLM info. |
@@ -35,9 +35,9 @@ Generated from `hongrecon/data/plugins.json` by `python -m hongrecon.plugindocs 
 | `dns-reverse` | on | dns | dig | default, dns, safe | Reverse lookup of the target address against its own DNS server. |
 | `nmap-dns` | on | dns | nmap | default, dns, safe | DNS NSID and recursion check. |
 | `dns-zone-transfer` | on | dns (tcp) | dig | default, dns, safe | AXFR against the target. Starts when a hostname is discovered, or with --dns-zone-transfer.domain. |
-| `dnsrecon` | on | dns (tcp) | dnsrecon | dns, safe | Standard DNS enumeration. Starts when a hostname is discovered, or with --dnsrecon.domain. |
-| `onesixtyone` | on | snmp (udp) | onesixtyone | default, safe, snmp | Find valid SNMP community strings. |
-| `snmpwalk` | on | snmp (udp) | snmpbulkwalk | default, safe, snmp | Walk the SNMP tree with snmpbulkwalk. |
+| `dnsrecon` | on | dns (tcp) | dnsrecon | dns, safe | Standard DNS enumeration. Starts when a hostname is discovered, or with --dnsrecon.domain. (once per host) |
+| `onesixtyone` | on | snmp (udp) | onesixtyone | default, safe, snmp | Find valid SNMP community strings. (once per host) |
+| `snmpwalk` | on | snmp (udp) | snmpbulkwalk | default, safe, snmp | Walk the SNMP tree with snmpbulkwalk. (once per host) |
 | `ldap` | on | ldaps? | nmap | default, ldap, safe | LDAP root DSE and base search (reveals the domain name). |
 | `ldapsearch-base` | on | ldap | ldapsearch | default, ldap, safe | List LDAP naming contexts anonymously. |
 | `nmap-mysql` | on | mysql | nmap | db, default, safe | MySQL info and empty-password check. |
@@ -48,13 +48,13 @@ Generated from `hongrecon/data/plugins.json` by `python -m hongrecon.plugindocs 
 | `nmap-mongodb` | on | mongodb | nmap | db, default, safe | MongoDB info and database list. |
 | `nmap-memcached` | on | memcached | nmap | db, default, safe | Memcached info. |
 | `nmap-rdp` | on | rdp | nmap | default, rdp, safe | RDP NTLM info (host and domain names) and encryption settings. |
-| `nfs-showmount` | on | nfs, rpc | showmount | default, nfs, safe | List NFS exports. |
+| `nfs-showmount` | on | nfs, rpc | showmount | default, nfs, safe | List NFS exports. (once per host) |
 | `nmap-nfs` | on | nfs, rpc | nmap | default, nfs, safe | NFS export listing, file listing and stats. |
-| `rpcinfo` | on | rpc | rpcinfo | default, rpc, safe | List RPC services registered with the portmapper. |
-| `rpcclient-null` | on | msrpc on 135,139,445 | rpcclient | default, rpc, safe | RPC null session: server info, users and groups. |
-| `smbclient-auth` | on | smb | smbclient | auth, safe, smb | Authenticated share listing. Only runs with --username and --password-file. (needs creds) |
-| `smbmap-auth` | on | smb | smbmap | auth, safe, smb | Authenticated share permissions. Only runs with --username and --password-file. (needs creds) |
-| `rpcclient-auth` | on | msrpc on 135,139,445 | rpcclient | auth, rpc, safe | Authenticated RPC enumeration. Only runs with --username and --password-file. (needs creds) |
+| `rpcinfo` | on | rpc | rpcinfo | default, rpc, safe | List RPC services registered with the portmapper. (once per host) |
+| `rpcclient-null` | on | msrpc on 135,139,445 | rpcclient | default, rpc, safe | RPC null session: server info, users and groups. (once per host) |
+| `smbclient-auth` | on | smb | smbclient | auth, safe, smb | Authenticated share listing. Only runs with --username and --password-file. (needs creds, once per host) |
+| `smbmap-auth` | on | smb | smbmap | auth, safe, smb | Authenticated share permissions. Only runs with --username and --password-file. (needs creds, once per host) |
+| `rpcclient-auth` | on | msrpc on 135,139,445 | rpcclient | auth, rpc, safe | Authenticated RPC enumeration. Only runs with --username and --password-file. (needs creds, once per host) |
 | `nmap-telnet` | on | telnet | nmap | default, safe, telnet | Telnet NTLM info and encryption support. |
 | `nmap-vnc` | on | vnc | nmap | default, safe, vnc | VNC protocol info and desktop title. |
 | `nmap-ajp` | on | ajp | nmap | default, safe, web | AJP (Tomcat connector) authentication, headers and methods. |

@@ -35,7 +35,8 @@ def render(cfg) -> str:
         if p.triggered_by:
             on += "; after: " + ", ".join(p.triggered_by)
         tool = p.tokens[0] if p.command and not p.shell and p.tokens else "manual only"
-        flags = [f for f, v in (("heavy", p.heavy), ("root", p.root), ("needs creds", p.needs_creds)) if v]
+        flags = [f for f, v in (("heavy", p.heavy), ("root", p.root), ("needs creds", p.needs_creds),
+                                  ("once per host", p.host_wide)) if v]
         about = p.description + (f" ({', '.join(flags)})" if flags else "")
         lines.append(f"| `{p.name}` | {'on' if p.enabled else 'off'} | {_cell(on)} | {_cell(tool)} | "
                      f"{_cell(', '.join(sorted(p.tags)))} | {_cell(about)} |")

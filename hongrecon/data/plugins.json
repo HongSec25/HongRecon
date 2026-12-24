@@ -789,6 +789,7 @@
       "proto": "udp",
       "root": true,
       "tags": ["default", "tftp", "safe"],
+      "quiet_ok": true,
       "priority": 3,
       "command": "nmap -sU -Pn -p{port} --script=tftp-enum {address}",
       "timeout": 600
@@ -798,6 +799,7 @@
       "description": "Safe check for MS17-010 (EternalBlue); read-only, does not exploit.",
       "services": ["^smb$"],
       "tags": ["default", "smb", "vuln", "safe"],
+      "quiet_ok": true,
       "priority": 4,
       "command": "nmap -Pn -p{port} --script=+smb-vuln-ms17-010 {address}",
       "timeout": 600

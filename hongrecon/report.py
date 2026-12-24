@@ -103,6 +103,8 @@ def command_problems(t) -> list:
             continue
         detail = ""
         if r.status in ("ok", "resumed"):
+            if r.name in t.quiet:              # the plugin says silence is a normal answer
+                continue
             lines = _output_lines(t, r.name)
             if not lines and not any(f.stat().st_size for f in t.scandir.glob(f"{r.name}_results.*")):
                 reason = "no output"

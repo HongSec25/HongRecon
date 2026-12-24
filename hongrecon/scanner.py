@@ -450,14 +450,17 @@ class Recon:
     def matcher(self, t: Target, source: str, key=None):
         patterns = self.cfg.patterns
         port = [key]          # port scans cover many ports: follow nmap's own port lines
+        host_section = [False]
 
         def check(line: str) -> None:
             if key is None:
                 m = _PORT_LINE_RE.match(line)
                 if m:
                     port[0] = (m.group(2), int(m.group(1)))
+                    host_section[0] = False
                 elif line.startswith("Host script results"):
                     port[0] = None
+                    host_section[0] = True
             if getattr(self.opts, "vhost_discovery", False):
                 for host in lead_names(line, t.address):
                     self.on_lead(t, host, source)
@@ -468,6 +471,8 @@ class Recon:
                     where = source      # a port scan's name says nothing about the port: add it
                     if key is None and port[0]:
                         where = f"{source}@{port[0][1]}/{port[0][0]}"
+                    elif key is None and host_section[0]:
+                        where = f"{source}@host"          # a host-level script, not a port
                     if t.add_finding(where, p.description, text, once, p.severity, p.confidence):
                         tag = {"high": "HIGH ", "medium": "MED  "}.get(p.severity, "")
                         log("find", t.address, f"{tag}{p.description} ({finding_where(where)}): {text}")
@@ -754,6 +759,14 @@ class Recon:
             self._hint_once(f"cred:{p.name}", f"{p.name}: skipped (needs --username and --password-file)")
             return
 
+        if p.host_wide:
+            hw = (p.name, domain or "", host if vhost else "")
+            if hw in t.hostwide:
+                self._hint_once(f"hw:{t.address}", f"{t.address}: host-wide checks (commands that do not use "
+                                                   f"the port, e.g. smbmap, enum4linux-ng) run once per host, "
+                                                   f"not once per port")
+                return
+            t.hostwide.add(hw)
         t.launched.add(name)
         ctx = {
             "address": t.address, "port": str(port), "proto": proto, "service": svc,
@@ -795,6 +808,8 @@ class Recon:
                 argv = [tok.format_map(ctx) for tok in p.tokens]
                 res = await self.runner.run(t, name, argv, **common)
         t.results.append(res)
+        if p.quiet_ok:
+            t.quiet.add(name)
         if p.finds_names and self.opts.vhost_discovery:
             base = next((values[o.name] for o in p.options if o.auto == "domain"), "")
             if base:
@@ -977,7 +992,7 @@ class Recon:
                     s, d, x = f
                     sev = sev_of.get(d, "info")
                     where = finding_where(s)
-                    prefix = f"  {_SEV_LABEL[sev]:<5} {d[:dw]:<{dw}}  {where:<24} {f.confidence[:4]:<4} "
+                    prefix = f"  {_SEV_LABEL[sev]:<5} {d[:dw]:<{dw}}  {where:<24} {f.confidence:<9} "
                     room = max(10, width - len(prefix))
                     evidence = x if len(x) <= room else x[: room - 1].rstrip() + "…"
                     log.raw(prefix + evidence, _SEV_STYLE[sev])

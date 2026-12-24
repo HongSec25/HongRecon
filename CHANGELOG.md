@@ -46,6 +46,16 @@ runs: see the notes at the end for what has and has not been verified.
   every discovery path goes through.
 
 ### Fixed
+- Found on the first real Kali run (HTB): commands that do not use the port (`enum4linux-ng`, `smbmap`,
+  `smbclient-list`, `showmount`, `rpcinfo`, `rpcclient-null`, ...) ran once per port, so `enum4linux-ng`
+  ran twice for about five minutes. They now run once per host (`per_port` overrides). New plugin keys
+  `quiet_ok` and `per_port`.
+- `nmap-smb-ms17-010` was listed under "check these" because it prints nothing on a host that is not
+  vulnerable (`quiet_ok`).
+- Host-level nmap script findings (e.g. SMB signing) now say `host` instead of the scan's name; the
+  confidence column shows the full word instead of `conf`.
+- `--check` showed colour codes (enum4linux-ng, sslscan, joomscan) and a log timestamp (dnsrecon) in
+  version strings.
 - The install hint listed `snmpbulkwalk`, which is not a package; it is in `snmp` (missed when 2.4.1
   switched from `snmpwalk`).
 - On Windows a "graceful" stop could never work for console tools; the process tree is now ended

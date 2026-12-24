@@ -6,6 +6,11 @@ The generated list of every shipped plugin and pattern is in [plugin-catalog.md]
 Give every plugin a one-line `description`: it feeds `--list-plugins`, the console's `search` / `info`
 and the catalogue (a test fails if the catalogue is out of date; run `python -m hongrecon.plugindocs --write`).
 
+A plugin whose command does not contain `{port}` is **host-wide** (`smbmap`, `enum4linux-ng`,
+`showmount`, `rpcinfo`, ...): running it for a second port of the same service would repeat the identical
+command, so it runs once per host (once per domain or virtual host where those apply). Set `"per_port": true`
+to override that. The catalogue marks these plugins "once per host".
+
 Each plugin run has a unique name (`<proto>_<port>_<plugin>[_vh-<host>][_dom-<domain>]`) and the scanner
 refuses to start a name twice, so overlapping discovery paths (redirect, certificate, zone transfer, a
 `--hostname`) cannot launch the same check again.
@@ -63,6 +68,8 @@ All layers go through the same validation. `--check` lists the layers that were 
 | `options` | become `--<plugin>.<option>` flags, available as `{opt_<name>}`. A `str` option with `"auto": "domain"` that is also in `requires` is filled from discovered hostnames |
 | `requires` | option names that must be non-empty, otherwise the plugin is skipped with a hint |
 | `manual` | commands written to `manual_commands.md`, never executed |
+| `quiet_ok` | `true` when printing nothing is a normal result (a vulnerability check on a patched host); the plugin is then not listed under "check these" |
+| `per_port` | `true` to run once per port even though the command never uses `{port}` (see below) |
 | `triggered_by` | pattern descriptions; the plugin runs only after such a finding on that service (see below) |
 | `vhosts` | re-run once per virtual host, using `{host}` / `{hosthdr}` (see below) |
 | `needs_creds` | only runs when `--username` and `--password-file` are given |

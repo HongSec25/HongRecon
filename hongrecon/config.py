@@ -56,7 +56,7 @@ PLUGIN_KEYS = {"name", "description", "services", "negative_services", "ports", 
                "require_ssl", "tags", "enabled", "command", "timeout", "manual", "shell",
                "heavy", "root", "scan_output", "priority", "max_target_instances",
                "max_global_instances", "options", "requires", "vhosts", "needs_creds",
-               "triggered_by", "fallback", "finds_names"}
+               "triggered_by", "fallback", "finds_names", "quiet_ok", "per_port"}
 FINDS_NAMES = {"dns-records", "vhost-scan"}     # output formats hostnames are read from
 OPTION_KEYS = {"type", "default", "help", "choices", "min", "max", "auto"}
 
@@ -117,6 +117,15 @@ class Plugin:
     wordlists: tuple         # wordlist keys referenced by the command
     fallback: tuple = ()     # plugin names to use instead when this program is not installed
     finds_names: str = ""    # output lists hostnames to follow up (see FINDS_NAMES)
+    quiet_ok: bool = False   # printing nothing is a normal result (not listed under "check these")
+    per_port: bool = False   # run once per port even though the command does not use {port}
+
+    @property
+    def host_wide(self) -> bool:
+        """The command never mentions the port, so a second port of the same service would run the
+        identical command again (smbmap on 139 and 445, enum4linux-ng, showmount...). Such
+        plugins run once per host (per domain / virtual host) unless `per_port` is set."""
+        return bool(self.command) and not self.shell and not self.per_port and "{port}" not in self.command
 
 
 @dataclass
@@ -401,7 +410,7 @@ def load(path, allow_shell: bool = False, extra_files=()) -> Config:
         if not (_is_list_of(tags, str) and all(TAG_RE.match(t) for t in tags)):
             errors.append(f"{where}: tags must be short lowercase strings")
             tags = []
-        for flag in ("enabled", "shell", "heavy", "root", "scan_output", "vhosts", "needs_creds"):
+        for flag in ("enabled", "shell", "heavy", "root", "scan_output", "vhosts", "needs_creds", "quiet_ok", "per_port"):
             if flag in p and not isinstance(p[flag], bool):
                 errors.append(f"{where}: {flag} must be true/false")
         desc = p.get("description", "")
@@ -489,6 +498,7 @@ def load(path, allow_shell: bool = False, extra_files=()) -> Config:
             triggered_by=tuple(triggered),
             wordlists=tuple(sorted(u[3:] for u in used if u.startswith("wl_"))),
             fallback=tuple(fallback), finds_names=finds_names,
+            quiet_ok=bool(p.get("quiet_ok", False)), per_port=bool(p.get("per_port", False)),
         ))
 
     defined = {pl.name for pl in plugins}

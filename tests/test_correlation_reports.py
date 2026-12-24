@@ -243,3 +243,98 @@ def test_probe_version_strips_colour_codes_and_log_prefixes(monkeypatch):
     for raw, expected in cases:
         monkeypatch.setattr(subprocess, "run", fake(raw))
         assert probe_version("tool", "tool", {}) == expected, raw
+
+
+# ---- found on the first real Kali run (HTB, 10.129.x.x) --------------------------------------
+def _fake_recon(tmp_path):
+    recon, t = make(tmp_path)
+    started = []
+
+    class FakeRunner:
+        env = {}
+
+        async def run(self, tt, name, argv, **kw):
+            started.append(name)
+            return SimpleNamespace(name=name, rc=0, secs=0, cmd="x", status="ok")
+
+    recon.runner = FakeRunner()
+    recon.secrets = ()
+    recon.creds = {"username": None, "password": None, "domain": "WORKGROUP"}
+    recon._glimits, recon._tlimits = {}, {}
+    return recon, t, started
+
+
+def _svc(port, name="smb"):
+    return {"proto": "tcp", "port": port, "name": name, "tunnel": "", "product": "", "version": ""}
+
+
+def test_host_wide_plugins_run_once_not_once_per_port(tmp_path):
+    """enum4linux-ng ran twice (139 and 445, ~150 s each) because its command has no {port}."""
+    recon, t, started = _fake_recon(tmp_path)
+    by = {p.name: p for p in CFG.plugins}
+
+    async def go():
+        for port in (139, 445):
+            for name in ("enum4linux-ng", "smbmap", "smbclient-list", "nmap-smb"):
+                await recon.run_plugin(t, by[name], _svc(port), "smb")
+
+    asyncio.run(go())
+    assert sorted(n for n in started if "nmap-smb" not in n) == [
+        "tcp_139_enum4linux-ng", "tcp_139_smbclient-list", "tcp_139_smbmap"]
+    assert {"tcp_139_nmap-smb", "tcp_445_nmap-smb"} <= set(started)       # uses {port}: still per port
+
+
+def test_host_wide_is_decided_by_the_command_and_can_be_overridden():
+    by = {p.name: p for p in CFG.plugins}
+    assert by["enum4linux-ng"].host_wide and by["nfs-showmount"].host_wide and by["rpcinfo"].host_wide
+    assert not by["nmap-smb"].host_wide and not by["curl-robots"].host_wide
+    assert not by["nmap-postgres"].host_wide                          # no command at all
+
+
+def test_per_port_key_forces_a_run_per_port(tmp_path):
+    import json
+    cfg = tmp_path / "c.json"
+    cfg.write_text(json.dumps({"plugins": [
+        {"name": "p-a", "services": ["^smb$"], "command": "echo {address}"},
+        {"name": "p-b", "services": ["^smb$"], "command": "echo {address}", "per_port": True}]}), encoding="utf-8")
+    plugins = {p.name: p for p in load(cfg).plugins}
+    assert plugins["p-a"].host_wide and not plugins["p-b"].host_wide
+
+
+def test_host_wide_plugin_still_runs_once_per_domain_and_per_vhost(tmp_path):
+    recon, t, started = _fake_recon(tmp_path)
+    by = {p.name: p for p in CFG.plugins}
+
+    async def go():
+        for d in ("a.htb", "b.htb", "a.htb"):
+            await recon.run_plugin(t, by["dnsrecon"], _svc(53, "dns"), "dns", domain=d)
+
+    asyncio.run(go())
+    assert started == ["tcp_53_dnsrecon_dom-a.htb", "tcp_53_dnsrecon_dom-b.htb"]
+
+
+def test_silence_is_not_a_problem_for_quiet_ok_plugins(tmp_path):
+    """nmap-smb-ms17-010 prints nothing on a host that is not vulnerable."""
+    from hongrecon.report import command_problems
+    from hongrecon.runner import Result
+    by = {p.name: p for p in CFG.plugins}
+    assert by["nmap-smb-ms17-010"].quiet_ok and by["nmap-tftp"].quiet_ok and not by["nmap-smb"].quiet_ok
+    t = Target("10.0.0.5", tmp_path)
+    cmd = "nmap -Pn -p445 --script=+smb-vuln-ms17-010 10.0.0.5"
+    for name in ("tcp_445_nmap-smb-ms17-010", "tcp_445_nmap-smb"):
+        (t.scandir / f"{name}.txt").write_text(f"# {cmd}\n\nStarting Nmap\nNmap done\n", encoding="utf-8")
+        t.results.append(Result(name, 0, 1.0, cmd, "ok"))
+    t.quiet.add("tcp_445_nmap-smb-ms17-010")
+    assert [r[0] for r in command_problems(t)] == ["tcp_445_nmap-smb"]       # only the non-quiet one
+
+
+def test_host_script_findings_are_located_at_the_host_not_a_port(tmp_path):
+    recon, t = make(tmp_path)
+    check = recon.matcher(t, "tcp_full_live1_detail")
+    check("445/tcp open  microsoft-ds")
+    check("Host script results:")
+    check("|_    Message signing enabled but not required")
+    f = t.findings[0]
+    assert f[0] == "tcp_full_live1_detail@host" and f.port == "host" and f.evidence == "tcp_full_live1_detail"
+    from hongrecon.scanner import finding_where
+    assert finding_where(f[0]) == "host tcp_full_live1_detail"
