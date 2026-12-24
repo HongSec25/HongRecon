@@ -20,6 +20,12 @@
       "no_udp": true,
       "exclude_tags": ["dirbuster", "slow"]
     },
+    "vpn": {
+      "max_scans": 4,
+      "max_port_scans": 2,
+      "max_per_target": 3,
+      "timing": 3
+    },
     "ctf": {
       "max_scans": 15,
       "max_per_target": 8,

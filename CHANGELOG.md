@@ -6,6 +6,8 @@ plugins, a service inventory, tool/version checks and CLI polish. New plugins ch
 runs: see the notes at the end for what has and has not been verified.
 
 ### Added
+- `--profile vpn`: for VPN labs that drop probes under load (-T3, 2 port scans, 4 commands, 3 per target, UDP
+  kept). A full scan at -T4 against an HTB lab lost versions and script output; -T3 did not.
 - `smbmap-recursive` (depth-3 share listing) starts after a null/guest-session finding, the first SMB
   follow-up driven by another tool's result.
 - **Runs on Windows for development.** The package could not even be imported there (`pwd`,

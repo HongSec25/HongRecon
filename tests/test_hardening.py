@@ -179,3 +179,12 @@ def test_whatweb_does_not_follow_redirects():
     cfg = load(SHIPPED)
     whatweb = next(p for p in cfg.plugins if p.name == "whatweb")
     assert "--max-redirects=0" in whatweb.tokens
+
+
+def test_vpn_profile_is_gentler_than_default_but_keeps_udp():
+    from pathlib import Path
+    import hongrecon
+    from hongrecon.config import load
+    vpn = load(Path(hongrecon.__file__).parent / "data" / "plugins.json").profiles["vpn"]
+    assert vpn["timing"] == 3 and vpn["max_port_scans"] == 2 and vpn["max_scans"] == 4
+    assert not vpn.get("no_udp")

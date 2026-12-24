@@ -82,6 +82,9 @@ python3 -m hongrecon 10.10.20.5 --proxychains --cherrytree
 # fragile target? slower, fewer parallel tools, no heavy brute forcing
 sudo python3 -m hongrecon 10.10.10.5 --profile gentle
 
+# VPN lab (HTB) that drops probes under load: -T3, 2 port scans, 4 commands, UDP kept
+sudo python3 -m hongrecon 10.10.10.5 --profile vpn
+
 # exam: refuses banned tools, requires a scope, then check later that nothing was altered
 sudo python3 -m hongrecon 10.10.10.0/24 --exam --scope 10.10.10.0/24
 python3 -m hongrecon --verify results/10.10.10.5 --manifest-hash <sha256 printed at the end of the scan>
