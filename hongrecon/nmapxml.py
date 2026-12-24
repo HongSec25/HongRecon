@@ -15,6 +15,30 @@ def clean(value, limit: int = 80) -> str:
     return _UNSAFE.sub("", value or "")[:limit].strip().lstrip("-").strip()
 
 
+_FP_BANNER = re.compile(r'\(\w+,\d+,"((?:[^"\\]|\\.)*)"\)')
+_FP_ESC = re.compile(r"\\(x[0-9a-fA-F]{2}|.)")
+
+
+def _unescape(m) -> str:
+    c = m.group(1)
+    return chr(int(c[1:], 16)) if c[0] == "x" and len(c) == 3 else {"r": "\r", "n": "\n", "t": "\t"}.get(c, c)
+
+
+def banner_from_fingerprint(fp: str) -> str:
+    """First line the service said, from nmap's 'unrecognized service' fingerprint (SF-Port21-TCP:...)."""
+    m = _FP_BANNER.search(re.sub(r"\s?SF:|[\r\n]", "", fp or ""))     # nmap wraps the fingerprint: "\nSF:"
+    if not m:
+        return ""
+    text = _FP_ESC.sub(_unescape, m.group(1))
+    return clean(text.replace("\r", "\n").split("\n")[0], 60)
+
+
+def shown(s: dict) -> str:
+    """What to print in a version column: product and version, else the banner nmap could not identify."""
+    pv = f"{s.get('product', '')} {s.get('version', '')}".strip()
+    return pv or (f"banner: {s['banner']}" if s.get("banner") else "")
+
+
 def parse(path, proto: str, allow_filtered: bool = False) -> list:
     try:
         if os.path.getsize(path) > MAX_XML_BYTES:
@@ -45,5 +69,7 @@ def parse(path, proto: str, allow_filtered: bool = False) -> list:
             "tunnel": "ssl" if get("tunnel") == "ssl" else "",
             "product": clean(get("product")),
             "version": clean(get("version")),
+            **({"unrecognized": True, "banner": banner_from_fingerprint(get("servicefp"))}
+               if get("servicefp") and not get("product") else {}),
         })
     return found

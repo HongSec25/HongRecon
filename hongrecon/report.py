@@ -20,6 +20,7 @@ from collections import Counter
 from urllib.parse import quote
 
 from . import fsutil
+from .nmapxml import shown
 from .ui import sanitize
 
 _XML_BAD = re.compile("[^\x09\x0a\x0d\x20-퟿-�\U00010000-\U0010ffff]")
@@ -209,7 +210,7 @@ def write_reports(t, cherrytree: bool = False) -> None:
     lines += ["## Open services", "",
              "| Port | Service | Product / version |", "|------|---------|-------------------|"]
     for s in svcs:
-        pv = _md(f"{s['product']} {s['version']}") or "-"
+        pv = _md(shown(s)) or "-"
         lines.append(f"| {s['port']}/{s['proto']} | {_md(s['service'])} | {pv} |")
     if not svcs:
         lines.append("| - | none identified | - |" if pending else "| - | none found | - |")
@@ -380,7 +381,7 @@ def _html_target(t, svcs, now, changes) -> str:
         links = " ".join(
             f"<a href=\"../scans/{quote(r.name)}.txt\">{_e(r.name[len(prefix):])}</a>"
             for r in t.results if r.name.startswith(prefix) and r.status in ("ok", "failed", "timeout", "truncated"))
-        pv = _e(f"{s['product']} {s['version']}".strip()) or "-"
+        pv = _e(shown(s)) or "-"
         rows.append(f"<tr><td>{s['port']}/{s['proto']}</td><td>{_e(s['service'])}</td><td>{pv}</td><td>{links}</td></tr>")
     out.append("<h2 id=\"services\">Open services</h2><input data-filter=\"#svc\" placeholder=\"filter...\">"
                "<table id=\"svc\"><thead><tr><th>Port</th><th>Service</th><th>Product</th><th>Outputs</th></tr></thead>"

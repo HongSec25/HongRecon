@@ -28,6 +28,7 @@ from pathlib import Path
 
 from . import __version__, compat, privs as privmod
 from .config import ConfigError, load as load_config
+from .nmapxml import shown
 from .scanner import finding_where
 from .ui import log, startup_banner, table, term_width
 
@@ -612,7 +613,7 @@ class Console(cmd.Cmd):
                 if isinstance(s, dict):
                     rows.append([d["target"], f"{s.get('port', '?')}/{s.get('proto', '?')}",
                                  s.get("service", ""),
-                                 f"{s.get('product', '')} {s.get('version', '')}".strip()])
+                                 shown(s)])
         if not rows:
             return
         self._heading("Services")

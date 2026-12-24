@@ -17,7 +17,7 @@ from . import compat, fsutil
 from .config import Config, Plugin, validate_option_value
 from .manifest import manifest_digest, write_manifest
 from .models import Target
-from .nmapxml import parse as parse_xml
+from .nmapxml import parse as parse_xml, shown as service_text
 from .report import command_problems, next_steps, write_index, write_reports
 from .runner import Runner, clean_output
 from .targets import HOST_RE
@@ -631,7 +631,8 @@ class Recon:
         """Open ports that answered without a product or version (a slow banner under load):
         probe just those once more with nmap's most thorough version detection."""
         blank = sorted(s["port"] for s in services
-                       if not s["product"] and not s["version"] and s["name"] != "tcpwrapped")[:10]
+                       if not s["product"] and not s["version"] and s["name"] != "tcpwrapped"
+                       and not s.get("unrecognized"))[:10]     # nmap saw it and has no match: no retry helps
         if not blank:
             return services
         name = f"{parent}_versions"
@@ -1021,8 +1022,7 @@ class Recon:
 
             if svcs:
                 log.raw("")
-                rows = [[f"{s['port']}/{s['proto']}", s["service"],
-                         f"{s['product']} {s['version']}".strip()] for s in svcs[:25]]
+                rows = [[f"{s['port']}/{s['proto']}", s["service"], service_text(s)] for s in svcs[:25]]
                 for line in table(["PORT", "SERVICE", "VERSION"], rows):
                     log.raw("  " + line)
                 if len(svcs) > 25:

@@ -48,6 +48,8 @@ runs: see the notes at the end for what has and has not been verified.
   every discovery path goes through.
 
 ### Fixed
+- A service nmap cannot identify (custom FTP banner) shows its banner in the services table and is no longer
+  re-probed by the version retry, which cannot help.
 - An open port that answers without a product or version is probed once more with `--version-intensity 9`
   (`<scan>_versions`); a slow banner no longer leaves it blank.
 - Findings from nmap host-level scripts name the script (`host smb2-security-mode`) instead of the scan.
