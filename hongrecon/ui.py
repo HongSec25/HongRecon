@@ -16,6 +16,8 @@ import shutil
 import sys
 import textwrap
 
+from . import compat
+
 # C0 controls (except \t \n) and C1 controls, incl. ESC
 _CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
@@ -119,9 +121,13 @@ def startup_banner(mode: str, version: str, plugins: int = 0, enabled: int = 0,
     title = "HONGRECON  |  RECONNAISSANCE FRAMEWORK"
     tagline = f"Service Discovery {dot} Enumeration {dot} Reporting"
     if mode.upper() != "INTERACTIVE":
-        return panel([[title, "Service Discovery  |  Enumeration  |  Reporting",
-                       f"Version {version}  |  Mode: {mode.upper()}",
-                       "Only scan systems you are authorised to test."]], 52)
+        head = [title, "Service Discovery  |  Enumeration  |  Reporting",
+                f"Version {version}  |  Mode: {mode.upper()}",
+                "Only scan systems you are authorised to test."]
+        if not plugins:
+            return panel([head], 52)
+        who = "ROOT" if privileged else "user (no SYN/UDP scans)"
+        return panel([head, [f"{platform.system() or 'Unknown'}  |  {who}  |  {enabled}/{plugins} plugins"]], 52)
     art = [""] + ["  " + row for row in block_logo()] + [""]
     status = [f"{'VERSION':<12}{version}",
               f"{'MODE':<12}{mode.upper()}",
@@ -159,8 +165,9 @@ class _Logger:
     def __init__(self):
         self.fh = None
         self.tty = sys.stdout.isatty()
-        self.color = self.tty and "NO_COLOR" not in os.environ
-        self.live = self.tty and os.environ.get("TERM", "") != "dumb"
+        ansi = self.tty and compat.enable_ansi()      # old Windows consoles print escapes as text
+        self.color = ansi and "NO_COLOR" not in os.environ
+        self.live = ansi and os.environ.get("TERM", "") != "dumb"
         self.verbose = False          # show every command as it starts (-v)
         self.console = False          # running inside the interactive console
         self._status = ""

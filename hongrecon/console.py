@@ -26,7 +26,7 @@ import signal
 import sys
 from pathlib import Path
 
-from . import __version__, privs as privmod
+from . import __version__, compat, privs as privmod
 from .config import ConfigError, load as load_config
 from .scanner import finding_where
 from .ui import log, startup_banner, table, term_width
@@ -500,9 +500,9 @@ class Console(cmd.Cmd):
     @staticmethod
     def _ignore_signals() -> None:
         """A finished scan removes its Ctrl+\\ / USR1 handlers; the default action would kill us."""
-        for name in ("SIGQUIT", "SIGUSR1"):
-            with contextlib.suppress(ValueError, OSError, AttributeError):
-                signal.signal(getattr(signal, name), signal.SIG_IGN)
+        for sig in compat.status_signals():
+            with contextlib.suppress(ValueError, OSError):
+                signal.signal(sig, signal.SIG_IGN)
 
     def _invoke(self, argv: list) -> int:
         log.console = True
@@ -640,15 +640,15 @@ class Console(cmd.Cmd):
         rows.sort(key=lambda r: _SEV_ORDER.get(r[0], 2))
         if not rows:
             return self._say("info", "No findings" + (f" with severity {only}" if only else "") + ".")
-        room = max(20, term_width() - 78)
+        room = max(20, term_width() - 88)
         body = []
         for sev, target, f in rows:
             ev = str(f.get("text", ""))
-            body.append([sev.upper(), target, str(f.get("description", "")),
+            body.append([sev.upper(), str(f.get("confidence", "-")), target, str(f.get("description", "")),
                          finding_where(str(f.get("source", ""))),
                          ev if len(ev) <= room else ev[: room - 1] + "…"])
         self._heading(f"Findings ({len(rows)})")
-        self._table(["Severity", "Host", "Finding", "Where", "Evidence"], body,
+        self._table(["Severity", "Conf.", "Host", "Finding", "Where", "Evidence"], body,
                     styles=[_SEV_STYLE.get(r[0], "low") for r in rows])
         self._out("")
 
@@ -699,7 +699,7 @@ class Console(cmd.Cmd):
 
     def do_banner(self, arg):
         """banner - show the banner"""
-        privileged = getattr(os, "geteuid", lambda: 1)() == 0
+        privileged = compat.geteuid() == 0
         self._out("")
         for line in startup_banner("INTERACTIVE", __version__, len(self.cfg.plugins),
                                    sum(1 for p in self.cfg.plugins if p.enabled), privileged):
@@ -747,12 +747,12 @@ class Console(cmd.Cmd):
         readline.set_completer_delims(" \t\n")      # keep '-' and '/' inside words
         readline.parse_and_bind("tab: complete")
         readline.set_history_length(500)
-        if os.geteuid() != 0:                        # never leave root-owned files in a user's home
+        if compat.geteuid() != 0:                    # never leave root-owned files in a user's home
             with contextlib.suppress(OSError):
                 readline.read_history_file(self._history_path())
 
     def _readline_stop(self) -> None:
-        if readline is None or os.geteuid() == 0:
+        if readline is None or compat.geteuid() == 0:
             return
         path = self._history_path()
         with contextlib.suppress(OSError):

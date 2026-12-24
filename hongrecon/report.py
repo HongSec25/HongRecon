@@ -8,8 +8,10 @@ characters for CherryTree.
 """
 from __future__ import annotations
 
+import csv
 import datetime
 import html
+import io
 import json
 import re
 import time
@@ -43,10 +45,31 @@ _SEV_ORDER = {"high": 0, "medium": 1, "info": 2}
 _SEV_PILL = {"high": "bad", "medium": "warn", "info": "mut"}
 
 
+_CONF_ORDER = {"confirmed": 0, "likely": 1, "possible": 2}
+
+
+def _fields(t, f) -> dict:
+    """Structured form of a finding (older plain triples get defaults)."""
+    if hasattr(f, "as_dict"):
+        return f.as_dict()
+    src, desc, text = f
+    return {"severity": t.severities.get(desc, "info"), "confidence": "likely", "source": src,
+            "description": desc, "text": text, "evidence": src.partition("@")[0], "port": "",
+            "also_seen_in": [], "tools": []}
+
+
+def _structured(t) -> list:
+    """Findings as dicts, most serious (then most certain) first."""
+    rows = [_fields(t, f) for f in t.findings]
+    for r in rows:
+        r["advice"] = t.advice.get(r["description"], "")
+    return sorted(rows, key=lambda r: (_SEV_ORDER.get(r["severity"], 2),
+                                       _CONF_ORDER.get(r["confidence"], 1)))
+
+
 def _ranked(t) -> list:
     """Findings as (severity, source, description, text), most serious first."""
-    rows = [(t.severities.get(d, "info"), s, d, x) for s, d, x in t.findings]
-    return sorted(rows, key=lambda r: _SEV_ORDER.get(r[0], 2))
+    return [(r["severity"], r["source"], r["description"], r["text"]) for r in _structured(t)]
 
 
 _PEEK = 256 * 1024
@@ -99,6 +122,40 @@ def command_problems(t) -> list:
         rows.append((r.name, reason, detail))
     # real failures first, quiet commands (often normal) last
     return sorted(rows, key=lambda row: row[1].startswith("no "))
+
+
+def _csv_cell(value) -> str:
+    """Banners and versions come from the target: stop spreadsheets reading them as formulas."""
+    text = sanitize(value, 300)
+    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+
+
+def inventory_rows(t) -> list:
+    """One row per open service: the same data as the services table, ready for a spreadsheet."""
+    return [[t.address, s["port"], s["proto"], s["service"], s["product"], s["version"],
+             "open" if not s.get("unconfirmed") else "open|filtered"]
+            for s in sorted(t.services, key=lambda s: (s["proto"], s["port"]))]
+
+
+_INV_HEAD = ["target", "port", "proto", "service", "product", "version", "state"]
+
+
+def _csv_text(rows) -> str:
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+    w.writerow(_INV_HEAD)
+    for row in rows:
+        w.writerow([row[0], row[1], row[2], *(_csv_cell(c) for c in row[3:])])
+    return buf.getvalue()
+
+
+def next_steps(t) -> list:
+    """(severity, description, advice, count) - what to do by hand, one line per kind of finding."""
+    seen = {}
+    for r in _structured(t):
+        if r["advice"]:
+            seen.setdefault(r["description"], [r["severity"], r["advice"], 0])[2] += 1
+    return [(sev, d, adv, n) for d, (sev, adv, n) in seen.items()]
 
 
 def _load_previous(t):
@@ -163,8 +220,18 @@ def write_reports(t, cherrytree: bool = False) -> None:
         lines += ["", "## Virtual hosts (sent as Host header)", ""] + [f"- {_md(v)}" for v in sorted(t.vhosts)]
 
     lines += ["", "## Findings (pattern matches - verify manually)", ""]
-    lines += [f"- **{'[' + sev.upper() + '] ' if sev != 'info' else ''}{_md(d)}** (`{_md(src)}`): `{_md(txt)}`"
-              for sev, src, d, txt in _ranked(t)] or ["- none"]
+    lines += [f"- **{'[' + r['severity'].upper() + '] ' if r['severity'] != 'info' else ''}{_md(r['description'])}**"
+              f" ({r['confidence']}; evidence `scans/{_md(r['evidence'])}.txt`"
+              + (f"; also seen in {', '.join('`' + _md(x) + '`' for x in r['also_seen_in'])}" if r['also_seen_in'] else "")
+              + f"): `{_md(r['text'])}`"
+              for r in _structured(t)] or ["- none"]
+    steps = next_steps(t)
+    if steps:
+        lines += ["", "## Next steps (by hand)", ""]
+        lines += [f"- **{_md(d)}**" + (f" x{n}" if n > 1 else "") + f": {_md(adv, 400)}" for _s, d, adv, n in steps]
+    if t.leads:
+        lines += ["", "## Hostnames discovered", ""]
+        lines += [f"- `{_md(h)}` (from `{_md(src)}`)" for h, src in sorted(t.leads.items())]
 
     if changes:
         lines += ["", "## Changes since previous run", ""]
@@ -188,6 +255,7 @@ def write_reports(t, cherrytree: bool = False) -> None:
     if missing:
         lines += ["", "## Skipped: tool not installed", ""] + [f"- {_md(m)}" for m in missing]
     fsutil.write_text(t.reportdir / "summary.md", "\n".join(lines) + "\n")
+    fsutil.write_text(t.reportdir / "inventory.csv", _csv_text(inventory_rows(t)))
 
     # ---- manual_commands.md ---------------------------------------------
     man = [f"# Suggested manual commands - {t.address}", "",
@@ -213,11 +281,12 @@ def write_reports(t, cherrytree: bool = False) -> None:
     if prev:
         fsutil.write_text(t.reportdir / "summary.prev.json", json.dumps(prev, indent=2))
     data = {
-        "target": t.address, "generated": now, "services": svcs, "vhosts": sorted(t.vhosts),
+        "schema_version": 2, "target": t.address, "generated": now, "services": svcs, "vhosts": sorted(t.vhosts),
         "unidentified_ports": [f"{port}/{proto}" for proto, port in pending],
         "no_reply_ports": silent,
-        "findings": [{"severity": sev, "source": s, "description": d, "text": x}
-                     for sev, s, d, x in _ranked(t)],
+        "findings": _structured(t),
+        "next_steps": [{"severity": s, "finding": d, "advice": a, "count": n} for s, d, a, n in next_steps(t)],
+        "hostnames": [{"name": h, "source": src} for h, src in sorted(t.leads.items())],
         "commands": [{"name": r.name, "status": r.status, "rc": r.rc, "seconds": round(r.secs, 1)}
                      for r in t.results],
         "complete": not (unfinished or pending),
@@ -289,8 +358,10 @@ def _html_target(t, svcs, now, changes) -> str:
                    (counts["timeout"] + counts["interrupted"], "not finished",
                     "warn" if unfinished else "mut")]),
            "<nav><a href=\"#services\">Services</a><a href=\"#findings\">Findings</a>"
+           "<a href=\"#steps\">Next steps</a>"
            "<a href=\"#changes\">Changes</a><a href=\"#commands\">Commands</a>"
-           "<a href=\"#manual\">Manual</a></nav>"]
+           "<a href=\"#manual\">Manual</a>"
+           "<a href=\"inventory.csv\">inventory.csv</a></nav>"]
     if unfinished:
         out.append("<div class=\"banner\"><b>Partial results.</b> These commands did not finish: "
                    + ", ".join(f"<code>{_e(n)}</code>" for n in unfinished)
@@ -316,16 +387,31 @@ def _html_target(t, svcs, now, changes) -> str:
     if t.no_reply():
         out.append(f"<p class=\"mut\">No reply, so open or filtered: {_e(', '.join(t.no_reply()))}</p>")
 
-    if t.vhosts:
-        out.append("<h2>Virtual hosts</h2><ul>" + "".join(f"<li>{_e(v)}</li>" for v in sorted(t.vhosts)) + "</ul>")
+    if t.vhosts or t.leads:
+        items = "".join(f"<li>{_e(v)}" + (f" <span class=\"mut\">(from {_e(t.leads[v])})</span>" if v in t.leads else "")
+                        + "</li>" for v in sorted(t.vhosts | set(t.leads)))
+        out.append(f"<h2>Hostnames and virtual hosts</h2><ul>{items}</ul>")
 
-    frows = "".join(f"<tr><td><span class=\"pill {_SEV_PILL.get(sev, 'mut')}\">{_e(sev)}</span></td>"
-                    f"<td>{_e(d)}</td><td><code>{_e(x)}</code></td><td>{_e(s)}</td></tr>"
-                    for sev, s, d, x in _ranked(t))
-    out.append("<h2 id=\"findings\">Findings</h2><p class=\"mut\">Pattern matches only; verify manually.</p>"
+    frows = "".join(
+        f"<tr><td><span class=\"pill {_SEV_PILL.get(r['severity'], 'mut')}\">{_e(r['severity'])}</span></td>"
+        f"<td>{_e(r['confidence'])}</td><td>{_e(r['description'])}</td><td><code>{_e(r['text'])}</code></td>"
+        f"<td><a href=\"../scans/{quote(r['evidence'])}.txt\">{_e(r['source'])}</a>"
+        + "".join(f" <a class=\"mut\" href=\"../scans/{quote(x)}.txt\">+{_e(x)}</a>" for x in r["also_seen_in"])
+        + "</td></tr>"
+        for r in _structured(t))
+    out.append("<h2 id=\"findings\">Findings</h2><p class=\"mut\">Pattern matches only; verify manually. "
+               "Confidence: <b>confirmed</b> = the tool's output proves it, <b>likely</b>, "
+               "<b>possible</b> = needs a manual look.</p>"
                "<input data-filter=\"#fnd\" placeholder=\"filter...\">"
-               "<table id=\"fnd\"><thead><tr><th>Severity</th><th>Finding</th><th>Line</th><th>Source</th></tr></thead>"
-               f"<tbody>{frows or '<tr><td colspan=4>none</td></tr>'}</tbody></table>")
+               "<table id=\"fnd\"><thead><tr><th>Severity</th><th>Confidence</th><th>Finding</th><th>Line</th>"
+               "<th>Evidence</th></tr></thead>"
+               f"<tbody>{frows or '<tr><td colspan=5>none</td></tr>'}</tbody></table>")
+
+    steps = next_steps(t)
+    if steps:
+        out.append("<h2 id=\"steps\">Next steps</h2><p class=\"mut\">Suggested by hand; nothing here was run.</p><ul>"
+                   + "".join(f"<li><span class=\"pill {_SEV_PILL.get(s, 'mut')}\">{_e(s)}</span> <b>{_e(d)}</b>"
+                             + (f" x{n}" if n > 1 else "") + f": {_e(a, 400)}</li>" for s, d, a, n in steps) + "</ul>")
 
     if changes:
         items = ([f"<li class=\"ok\">new service {p}/{pr} ({_e(n)})</li>" for pr, p, n in changes["new_services"]]
@@ -362,8 +448,14 @@ def _html_target(t, svcs, now, changes) -> str:
 
 def write_index(base, targets) -> None:
     """results/index.html + results/summary.json across all targets."""
-    rows, agg = [], []
+    rows, agg, inv_rows, inv_html = [], [], [], []
     for t in targets:
+        sev = Counter(r["severity"] for r in _structured(t))
+        for row in inventory_rows(t):
+            inv_rows.append(row)
+            inv_html.append(f"<tr><td><a href=\"{quote(t.address)}/report/index.html\">{_e(t.address)}</a></td>"
+                            f"<td>{row[1]}/{_e(row[2])}</td><td>{_e(row[3])}</td>"
+                            f"<td>{_e(f'{row[4]} {row[5]}'.strip()) or '-'}</td></tr>")
         svcs = sorted(t.confirmed(), key=lambda s: (s['proto'], s['port']))
         ports = ", ".join(f"{s['port']}/{s['proto']}" for s in svcs)
         _c, unfinished = _stats(t)
@@ -373,9 +465,13 @@ def write_index(base, targets) -> None:
         state = ("<span class=\"pill warn\">partial</span>" if unfinished or pending
                  else "<span class=\"pill ok\">complete</span>")
         rows.append(f"<tr><td><a href=\"{quote(t.address)}/report/index.html\">{_e(t.address)}</a></td>"
-                    f"<td>{state}</td><td>{len(svcs)}</td><td>{len(t.findings)}</td>"
+                    f"<td>{state}</td><td>{len(svcs)}</td>"
+                    f"<td class=\"{'bad' if sev['high'] else 'mut'}\">{sev['high']}</td>"
+                    f"<td class=\"{'warn' if sev['medium'] else 'mut'}\">{sev['medium']}</td>"
+                    f"<td class=\"mut\">{sev['info']}</td>"
                     f"<td>{_e(ports, 500) or '-'}</td></tr>")
         agg.append({"target": t.address, "services": len(svcs), "findings": len(t.findings),
+                    "high": sev["high"], "medium": sev["medium"], "info": sev["info"],
                     "ports": [f"{s['port']}/{s['proto']}" for s in svcs],
                     "unidentified_ports": pending,
                     "complete": not (unfinished or pending)})
@@ -386,10 +482,15 @@ def write_index(base, targets) -> None:
                        "warn" if any(t.findings for t in targets) else "mut")])
             + "<input data-filter=\"#tg\" placeholder=\"filter...\">"
             "<table id=\"tg\"><thead><tr><th>Target</th><th>Status</th><th>Services</th>"
-            "<th>Findings</th><th>Ports</th></tr></thead>"
-            f"<tbody>{''.join(rows)}</tbody></table>")
+            "<th>High</th><th>Medium</th><th>Info</th><th>Ports</th></tr></thead>"
+            f"<tbody>{''.join(rows)}</tbody></table>"
+            "<h2>Service inventory</h2><p class=\"mut\">All hosts, also as <a href=\"inventory.csv\">inventory.csv</a>.</p>"
+            "<input data-filter=\"#inv\" placeholder=\"filter by host, port, service, version...\">"
+            "<table id=\"inv\"><thead><tr><th>Target</th><th>Port</th><th>Service</th><th>Product / version</th></tr></thead>"
+            f"<tbody>{''.join(inv_html) or '<tr><td colspan=4>none</td></tr>'}</tbody></table>")
     fsutil.write_text(base / "index.html", _page("HongRecon results", body))
     fsutil.write_text(base / "summary.json", json.dumps(agg, indent=2))
+    fsutil.write_text(base / "inventory.csv", _csv_text(inv_rows))
 
 
 # --------------------------------------------------------------------------- #

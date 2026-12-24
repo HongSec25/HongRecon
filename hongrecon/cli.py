@@ -5,16 +5,17 @@ import argparse
 import asyncio
 import os
 import re
+import shutil
 import sys
 from pathlib import Path
 
-from . import __version__, fsutil, privs as privmod
+from . import __version__, compat, fsutil, privs as privmod
 from .config import ConfigError, load as load_config, validate_option_value
 from .manifest import verify as verify_manifest
 from .models import Target
 from .scanner import Recon, validate_nmap_extra
 from .targets import HOST_RE, TargetError, parse_nets, prepare
-from .ui import SEP, log, startup_banner
+from .ui import SEP, log, startup_banner, table
 
 DEFAULT_CONFIG = Path(__file__).resolve().parent / "data" / "plugins.json"
 _PORT_TOKEN = re.compile(r"^(\d{1,5})(?:-(\d{1,5}))?$")
@@ -104,7 +105,7 @@ def read_password(path: str) -> str:
         text = p.read_text(encoding="utf-8").rstrip("\r\n")
     except OSError as exc:
         raise argparse.ArgumentTypeError(f"--password-file: {exc}")
-    if mode & 0o077:
+    if mode & 0o077 and not compat.IS_WINDOWS:     # Windows reports no meaningful group/other bits
         print(f"warning: {path} is readable by other users (chmod 600 it)", file=sys.stderr)
     if not text or len(text) > 200 or re.search(r"[\x00-\x1f\x7f]", text) or text.startswith("-"):
         raise argparse.ArgumentTypeError(
@@ -288,6 +289,17 @@ async def _amain(args, cfg) -> int:
 
     if args.check:
         problems = recon.preflight()
+        rows = recon.tool_report()
+        print("\ntools:")
+        for line in table(["TOOL", "STATE", "VERSION", "USED BY"],
+                          [[b, "ok" if path else "MISSING", (ver or ("-" if path else ""))[:60],
+                            ", ".join(names[:3]) + (f" +{len(names) - 3}" if len(names) > 3 else "")]
+                           for b, path, ver, names in rows]):
+            print("  " + line)
+        rooted = sorted(p.name for p in recon.plugins if p.root)
+        if rooted:
+            note = "" if privs.is_root else "  (not root: these will not run; use sudo)"
+            print(f"\nplugins that need root: {', '.join(rooted)}{note}")
         print("\nconfig layers:\n  " + "\n  ".join(cfg.sources))
         print(f"{len(cfg.plugins)} plugin(s) defined, {len(recon.plugins)} selected, "
               f"{problems} issue(s).")
@@ -323,16 +335,25 @@ async def _amain(args, cfg) -> int:
     fsutil.chown(base / "hongrecon.log")
 
     log.verbose = args.verbose
+    if not compat.IS_LINUX and not args.dry_run:
+        print(f"warning: running on {sys.platform}. HongRecon is validated on Kali/Linux only; most "
+              f"enumeration tools are Linux programs. --dry-run, --check, --list-plugins, --verify and "
+              f"reports work everywhere.", file=sys.stderr)
+    status_hint = "Ctrl+\\ status table" if compat.status_signals() else "no status signal on this platform"
     if log.console:                       # the console already showed its banner
-        log.tag("info", f"Starting scan (pid {os.getpid()}). Ctrl+\\ status table {SEP} Ctrl+C stop")
+        log.tag("info", f"Starting scan (pid {os.getpid()}). {status_hint} {SEP} Ctrl+C stop")
     elif log.tty:
-        for line in startup_banner("CLI", __version__):
+        for line in startup_banner("CLI", __version__, len(cfg.plugins), len(recon.plugins),
+                                   privs.is_root):
             log.raw(line, "title")
         log.raw("")
-        log.raw(f"PID {os.getpid()}  |  Ctrl+\\ status  |  Ctrl+C stop  |  -v show commands", "dim")
+        status = "Ctrl+\\ status  |  " if compat.status_signals() else ""
+        log.raw(f"PID {os.getpid()}  |  {status}Ctrl+C stop  |  -v show commands", "dim")
     else:
         print(f"HongRecon {__version__} - only scan systems you are authorised to test.")
-        print(f"pid {os.getpid()}: press Ctrl+\\ (or `kill -USR1 {os.getpid()}`) for a status table, Ctrl+C to stop.")
+        extra = (f"press Ctrl+\\ (or `kill -USR1 {os.getpid()}`) for a status table, "
+                 if compat.status_signals() else "")
+        print(f"pid {os.getpid()}: {extra}Ctrl+C to stop.")
     log.raw("")
     recon.preflight()
     targets = [Target(a, base) for a in addrs]
@@ -349,8 +370,6 @@ def _fail(msg: str) -> int:
 
 
 def main(argv=None) -> int:
-    if not sys.platform.startswith("linux"):
-        return _fail("HongRecon supports Linux only (run it in Kali).")
     if sys.version_info < (3, 9):
         return _fail("Python 3.9+ required.")
     os.umask(0o077)          # results contain sensitive data: owner-only
@@ -442,9 +461,12 @@ def main(argv=None) -> int:
     if args.list_plugins:
         for p in cfg.plugins:
             opts = " options=" + ",".join(o.name for o in p.options) if p.options else ""
+            tool = p.tokens[0] if p.command and not p.shell and p.tokens else ""
+            have = "" if not tool else (" tool=ok" if shutil.which(tool) else " tool=MISSING")
+            about = f"  # {p.description}" if p.description else ""
             print(f"[{'on ' if p.enabled else 'off'}] {p.name:<20} prio={p.priority} "
                   f"services={list(p.services)} ports={list(p.ports)} proto={p.proto or 'any'} "
-                  f"tags={sorted(p.tags)}{' heavy' if p.heavy else ''}{opts}")
+                  f"tags={sorted(p.tags)}{' heavy' if p.heavy else ''}{opts}{have}{about}")
         return 0
 
     if args.max_scans > 30:

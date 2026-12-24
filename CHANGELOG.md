@@ -1,5 +1,66 @@
 # Changelog
 
+## 2.5.0
+Windows development support, structured and correlated findings, cross-tool hostname discovery, 12 new
+plugins, a service inventory, tool/version checks and CLI polish. New plugins change what a real scan
+runs: see the notes at the end for what has and has not been verified.
+
+### Added
+- **Runs on Windows for development.** The package could not even be imported there (`pwd`,
+  `os.geteuid`, `os.killpg`, POSIX-only signals). All platform differences now live in
+  `hongrecon/compat.py`. Unit tests, `--check`, `--list-plugins`, `--dry-run`, `--verify` and report
+  generation work on Windows; the "Linux only" start-up refusal is now a warning for real scans.
+- **Structured findings.** Each finding carries `severity`, `confidence` (`confirmed` / `likely` /
+  `possible`, a new optional pattern key), the evidence file and the port. `summary.json` has
+  `schema_version: 2` with these fields (old keys are unchanged); the Markdown and HTML reports
+  show confidence and link the evidence file. Findings are ranked by severity, then confidence.
+- **Hostname leads from any tool.** TLS certificate names, `FQDN` / `DNS_Computer_Name` /
+  `dnsHostName` / smb-os-discovery domain lines and nmap's "did not follow redirect" notice now
+  start the same virtual-host and DNS follow-ups as a redirect or `--hostname`. Each name is acted on
+  once, filtered to clean DNS names, and listed in the reports (`hostnames` in `summary.json`).
+- CI also runs the unit tests on Windows. New tests drive real subprocesses (timeout, whole-tree
+  kill, cancellation, per-target limit, output cap) with the Python interpreter as the tool.
+
+- **12 new plugins and 3 finding patterns** (65 plugins in all): `nmap-smb-ms17-010` (the read-only
+  check only; no crash-prone SMB scripts), `ftp-anon-list` (lists files, only after an anonymous-login
+  finding), `nmap-kerberos` (manual hints), UDP `nmap-ntp`, `nmap-ipmi`, `nmap-ike`, `nmap-netbios-ns`,
+  `elasticsearch-info` / `elasticsearch-root`, `docker-api`, `nmap-oracle`, `nmap-rmi`; `nmap-http` also
+  runs `http-git` and `http-webdav-scan`. New aliases and port hints for Kerberos, IKE, Oracle, RMI,
+  LDAP global catalog and the UDP services. New patterns: exposed `.git`, Elasticsearch and the Docker
+  API answering without authentication.
+- **Plugin metadata.** Every plugin now has a `description`; `docs/plugin-catalog.md` is generated from
+  the config (`python -m hongrecon.plugindocs --write`) and a test fails if it goes stale.
+- **Cross-tool correlation.** A second independent tool reporting an already-recorded finding is kept as
+  `also_seen_in` and raises confidence one step; one tool repeating itself does not.
+- **Next steps.** Patterns carry optional `advice`; the reports and the end-of-scan summary list what to
+  do by hand per finding kind.
+- **Service inventory.** `report/inventory.csv` per target and `results/inventory.csv` for all hosts
+  (formula-like banner text is neutralised); the index page has an all-host service table and
+  high/medium/info counts per host.
+- **Tool checks.** `--check` lists every tool the selected plugins use with path, version and users, and
+  the plugins that need root. `--list-plugins` shows each plugin's description and tool availability.
+- **CLI.** The CLI banner shows platform, privileges and plugin counts; the status line counts finished
+  commands; the end summary shows confidence, hostnames and next steps; the console's `findings` has a
+  confidence column. Windows consoles get escape-sequence support enabled (or plain output if refused).
+- **Duplicate prevention.** The scanner refuses to start a plugin run name twice, at the single point
+  every discovery path goes through.
+
+### Fixed
+- The install hint listed `snmpbulkwalk`, which is not a package; it is in `snmp` (missed when 2.4.1
+  switched from `snmpwalk`).
+- On Windows a "graceful" stop could never work for console tools; the process tree is now ended
+  immediately instead of after a 3 second grace period.
+
+### Notes
+- Verified by automated tests on Windows (unit tests, real subprocesses with Python as the tool, mocked
+  tools, dry-run end to end through the CLI): config validation, plugin matching and command
+  construction, process timeout/cancel/tree kill, findings, correlation, leads, reports, evidence
+  manifest.
+- NOT verified (needs a Kali run): the new plugins' real command lines and output against live
+  services, whether the new patterns match real tool output, real nmap TCP/UDP scans, root privilege
+  dropping, `prlimit`, `--check` version strings of the installed tools, the live status line and
+  Ctrl+C on a real terminal.
+
 ## 2.4.1
 Fixes found testing real targets (HTB Starting Point and Academy Footprinting): SMB, SNMP, DNS and
 NFS all confirmed working end to end, with these bugs fixed along the way.

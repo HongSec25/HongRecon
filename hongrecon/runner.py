@@ -17,14 +17,13 @@ import os
 import re
 import shlex
 import shutil
-import signal
 import stat
 import time
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from typing import Optional
 
-from . import fsutil
+from . import compat, fsutil
 from .ui import log, sanitize
 
 MAX_LINE = 8192
@@ -124,6 +123,8 @@ class Result:
 
 
 class Runner:
+    _SHELL = "/bin/sh"          # only used for plugins that opt in with shell=true (POSIX)
+
     def __init__(self, opts, privs):
         self.opts = opts
         self.privs = privs
@@ -135,11 +136,15 @@ class Runner:
         self.missing = set()
         self._which = {}
         self.env = {
-            "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
-            "HOME": privs.home or "/tmp",
+            "PATH": compat.default_path(),
+            "HOME": privs.home or compat.scratch_dir(),
             "LANG": "C.UTF-8",
             "TERM": "dumb",
         }
+        if compat.IS_WINDOWS:       # child programs need these to start at all
+            for var in ("SYSTEMROOT", "COMSPEC", "PATHEXT", "TEMP", "TMP", "USERPROFILE"):
+                if var in os.environ:
+                    self.env[var] = os.environ[var]
 
     def which(self, binary: str):
         if binary not in self._which:
@@ -157,7 +162,7 @@ class Runner:
                 cmd_str = cmd_str.replace(shlex.quote(secret), "****").replace(secret, "****")
         if self.opts.proxychains:
             cmd_str = "proxychains4 -q " + cmd_str
-        binary = "/bin/sh" if shell_cmd else argv[0]
+        binary = self._SHELL if shell_cmd else argv[0]
         timeout = timeout or self.opts.timeout
         t.log_command(name, cmd_str)
 
@@ -206,7 +211,7 @@ class Runner:
                     secrets=()):
         kw = dict(stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
                   stdin=asyncio.subprocess.DEVNULL, env=self.env, cwd=str(t.scandir),
-                  start_new_session=True, limit=1 << 20)
+                  limit=1 << 20, **compat.spawn_kwargs())
         if not priv:
             kw.update(self.privs.popen_kwargs())
         start = time.monotonic()
@@ -222,7 +227,7 @@ class Runner:
                 prefix += ["proxychains4", "-q"]
             try:
                 if shell_cmd:
-                    proc = await asyncio.create_subprocess_exec(*prefix, "/bin/sh", "-c", shell_cmd, **kw)
+                    proc = await asyncio.create_subprocess_exec(*prefix, self._SHELL, "-c", shell_cmd, **kw)
                 else:
                     proc = await asyncio.create_subprocess_exec(*prefix, *argv, **kw)
             except OSError as exc:
@@ -257,7 +262,7 @@ class Runner:
         finally:
             self.running.pop(key, None)
             if proc is not None and proc.returncode is None:   # cancelled: never leak children
-                self._killpg(proc, signal.SIGKILL)
+                self._killpg(proc, True)
 
     async def _pump(self, proc, path, cmd_str: str, matcher, secrets=()) -> bool:
         cap = self.opts.max_output_mb * 1024 * 1024
@@ -298,20 +303,17 @@ class Runner:
 
     # ------------------------------------------------------------------ #
     @staticmethod
-    def _killpg(proc, sig) -> None:
-        try:
-            os.killpg(proc.pid, sig)
-        except (ProcessLookupError, PermissionError, OSError):
-            pass
+    def _killpg(proc, force: bool) -> None:
+        compat.kill_tree(proc.pid, force=force)
 
     async def _terminate(self, proc) -> None:
         if proc.returncode is None:
-            self._killpg(proc, signal.SIGTERM)
+            self._killpg(proc, False)
             try:
                 await asyncio.wait_for(proc.wait(), 3)
             except asyncio.TimeoutError:
                 pass
-        self._killpg(proc, signal.SIGKILL)   # sweep stragglers in the group
+        self._killpg(proc, True)   # sweep stragglers in the group
         await proc.wait()
 
     def kill_all(self) -> None:

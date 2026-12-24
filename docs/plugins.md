@@ -2,6 +2,14 @@
 
 Plugins are JSON, not code. The shipped set is `hongrecon/data/plugins.json`.
 
+The generated list of every shipped plugin and pattern is in [plugin-catalog.md](plugin-catalog.md).
+Give every plugin a one-line `description`: it feeds `--list-plugins`, the console's `search` / `info`
+and the catalogue (a test fails if the catalogue is out of date; run `python -m hongrecon.plugindocs --write`).
+
+Each plugin run has a unique name (`<proto>_<port>_<plugin>[_vh-<host>][_dom-<domain>]`) and the scanner
+refuses to start a name twice, so overlapping discovery paths (redirect, certificate, zone transfer, a
+`--hostname`) cannot launch the same check again.
+
 ## Config layers
 
 Later layers override earlier ones; a plugin with the same `name` is **replaced**.
@@ -106,6 +114,36 @@ service (once). Shipped examples: `wpscan`, `joomscan`. `--only wpscan` runs it 
   which also sends the name as TLS SNI; the other tools send it only as `-H {hosthdr}`.
 - Subdomains from `dns-zone-transfer`, `dnsrecon` and `vhost-enum` are registered the same way,
   within the same limit.
+- Any plugin whose output is scanned (`scan_output`, the default) can reveal names: `ssl-cert`
+  common/alternative names, `FQDN` / `DNS_Computer_Name` / `DNS_Domain_Name` / `dnsHostName` lines and
+  nmap's `Did not follow redirect to ...`. Each name is acted on once, must be a clean dotted DNS name
+  (never an IP, `localhost` or our own address) and counts toward the same limits. They appear under
+  `hostnames` in `summary.json` and in both reports. `--no-vhost-discovery` switches all of this off.
+
+## Findings
+
+Findings come from `patterns` in the config. A pattern is
+`{"description", "regex", "severity", "once", "confidence"}`:
+
+| Key | Values |
+|-----|--------|
+| `severity` | `high`, `medium`, `info` (default `info`) |
+| `confidence` | `confirmed` the tool's own output proves it; `likely` (default); `possible` a hint that needs a manual look |
+| `once` | report once per port, whatever the line says |
+| `advice` | optional text (up to 400 characters): what to do next by hand; shown under "Next steps" in the reports |
+
+A regex match is not a verified vulnerability: use `confirmed` only when the matched line is the
+tool stating the fact (for example nmap's `Anonymous FTP login allowed`), and `possible` for matches
+that are guesses from text (a file name, the word `password`).
+
+When another tool reports a `once` finding that was already recorded for the same port, it is not
+listed twice: it is attached as `also_seen_in`, and if its tool family differs (`nmap-*` is one family,
+`enum4linux-ng` another) confidence rises one step (`possible` -> `likely` -> `confirmed`).
+
+In `summary.json` (`schema_version` 2) each finding has `severity`, `confidence`, `source`,
+`description`, `text`, `evidence` (the scan whose output file `scans/<evidence>.txt` holds the line)
+and `port`. The Markdown and HTML reports link the evidence file. Findings are ordered by severity,
+then confidence.
 
 ## Credentials
 

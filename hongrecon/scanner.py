@@ -4,20 +4,21 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import os
+import subprocess
 import re
 import shlex
-import signal
 import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import AsyncExitStack
 from urllib.parse import urlsplit
 
-from . import fsutil
+from . import compat, fsutil
 from .config import Config, Plugin
 from .manifest import write_manifest
 from .models import Target
 from .nmapxml import parse as parse_xml
-from .report import command_problems, write_index, write_reports
+from .report import command_problems, next_steps, write_index, write_reports
 from .runner import Runner
 from .targets import HOST_RE
 from .topports import compress, top_tcp_ports
@@ -100,6 +101,41 @@ def base_domain(host: str):
     return ".".join(labels[-keep:])
 
 
+# Hostnames other tools reveal: TLS certificates, SMB/NTLM/LDAP domain info, nmap's redirect notice.
+_LEAD_RES = (
+    re.compile(r"commonname=([a-z0-9_.*-]+)"),                                   # ssl-cert Subject
+    re.compile(r"\bdns:([a-z0-9_.*-]+)"),                                         # ssl-cert SAN
+    re.compile(r"\b(?:fqdn|dns_computer_name|dns_domain_name|dns_tree_name|dnshostname)\s*[:=]\s*"
+               r"([a-z0-9_.-]+)"),                                                # smb / ntlm / ldap
+    re.compile(r"\bdomain name:\s*([a-z0-9_.-]+)"),                               # smb-os-discovery
+    re.compile(r"did not follow redirect to (\S+)"),                              # http-title
+)
+_JUNK_NAMES = ("localhost", "localdomain", "example.com", "example.org", "example.net", "invalid")
+
+
+def lead_names(line: str, own_address: str) -> list:
+    """Hostnames named in one line of tool output, for follow-up checks. The line is
+    attacker-controlled: only clean dotted DNS names come out, never IPs or our own address."""
+    low = line.lower()
+    if len(low) > 2000 or not any(k in low for k in
+                                  ("commonname=", "dns:", "fqdn", "dns_", "dnshostname", "domain name:",
+                                   "did not follow redirect")):
+        return []
+    found = []
+    for rx in _LEAD_RES:
+        for m in rx.finditer(low):
+            value = m.group(1)
+            if "redirect" in rx.pattern:
+                host = host_from_location(value, own_address)
+            else:
+                host = value.removeprefix("*.").strip(".")
+            if (host and "." in host and len(host) <= 100 and host != own_address
+                    and HOST_RE.fullmatch(host) and not host.endswith(_JUNK_NAMES)
+                    and not re.fullmatch(r"[0-9.]+", host) and host not in found):
+                found.append(host)
+    return found
+
+
 _NAME = r"[a-z0-9_-]+(?:\.[a-z0-9_-]+)*"
 _RECORD_RES = (re.compile(rf"^({_NAME})\.\s+\d+\s+in\s+(?:a|aaaa|cname)\s"),     # dig axfr
                re.compile(rf"^\s*\[[*+]\]\s+(?:a|aaaa|cname)\s+({_NAME})\s"))    # dnsrecon
@@ -169,7 +205,7 @@ def exam_violations(plugins, banned_tools, banned_tags) -> list:
 
 
 # program -> Kali/Debian package, where the two names differ
-_APT_NAMES = {"dig": "dnsutils", "snmpwalk": "snmp", "ldapsearch": "ldap-utils", "showmount": "nfs-common",
+_APT_NAMES = {"dig": "dnsutils", "snmpwalk": "snmp", "snmpbulkwalk": "snmp", "ldapsearch": "ldap-utils", "showmount": "nfs-common",
               "rpcinfo": "rpcbind", "rpcclient": "smbclient", "redis-cli": "redis-tools"}
 
 
@@ -179,6 +215,31 @@ def apt_hint(binaries, need_wordlists: bool = False) -> str:
     if need_wordlists:
         packages.add("seclists")
     return "sudo apt install -y " + " ".join(sorted(packages)) if packages else ""
+
+
+# how to ask a program for its version, where it is not `--version`
+_VERSION_ARGS = {"dig": ["-v"], "ldapsearch": ["-VV"], "snmpbulkwalk": ["-V"], "whatweb": ["--version"],
+                 "rpcclient": ["--version"], "smbclient": ["--version"], "sslscan": ["--version"],
+                 "curl": ["--version"], "joomscan": ["--version"]}
+_VERSION_RE = re.compile(r"\d+(?:\.\d+)+[\w.+~-]*")
+
+
+def probe_version(path: str, binary: str, env: dict, timeout: float = 8.0) -> str:
+    """First useful line of `<tool> --version`, or '' when the tool does not say. Runs without a
+    shell and without input; only used by --check, never during a scan."""
+    try:
+        out = subprocess.run([path, *_VERSION_ARGS.get(binary, ["--version"])], env=env, timeout=timeout,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             check=False).stdout.decode("utf-8", errors="replace")
+    except subprocess.TimeoutExpired:
+        return "no answer"
+    except (OSError, ValueError):
+        return ""
+    for line in out.splitlines():
+        line = sanitize(line, 90)
+        if line and _VERSION_RE.search(line) and not line.lower().startswith(("usage", "error")):
+            return line
+    return ""
 
 
 def host_header(host: str, port: int) -> str:
@@ -301,6 +362,24 @@ class Recon:
         log("info", "preflight", f"{len(self.plugins)} plugin(s) active, {problems} issue(s)")
         return problems
 
+    def tool_report(self, versions: bool = True) -> list:
+        """One row per program the selected plugins use: (program, path or '', version, plugins).
+        Missing programs are listed too, so --check shows the complete picture."""
+        by_bin = {}
+        for p in self.plugins:
+            if p.command and not p.shell and p.tokens:
+                by_bin.setdefault(os.path.basename(p.tokens[0]) if os.path.isabs(p.tokens[0]) else p.tokens[0],
+                                  []).append(p.name)
+        by_bin.setdefault("nmap", [])
+        paths = {b: self.runner.which(b) for b in by_bin}
+        found = [b for b, path in paths.items() if path]
+        ver = {}
+        if versions and found:
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                for b, v in zip(found, pool.map(lambda b: probe_version(paths[b], b, self.runner.env), found)):
+                    ver[b] = v
+        return [(b, paths[b] or "", ver.get(b, ""), sorted(set(by_bin[b]))) for b in sorted(by_bin)]
+
     def exam_violations(self) -> list:
         return exam_violations(self.plugins, self.cfg.exam_banned_tools, self.cfg.exam_banned_tags)
 
@@ -344,6 +423,7 @@ class Recon:
             elapsed = int(now - getattr(self, "_t0", now))
             parts = [f"{elapsed // 60:02d}:{elapsed % 60:02d}",
                      f"{len(running)} running",
+                     f"{sum(len(t.results) for t in self.targets)} done",
                      f"{sum(len(t.confirmed()) for t in self.targets)} services",
                      f"{sum(len(t.findings) for t in self.targets)} findings"]
             text = f" {SEP} ".join(parts)
@@ -377,6 +457,9 @@ class Recon:
                     port[0] = (m.group(2), int(m.group(1)))
                 elif line.startswith("Host script results"):
                     port[0] = None
+            if getattr(self.opts, "vhost_discovery", False):
+                for host in lead_names(line, t.address):
+                    self.on_lead(t, host, source)
             for p in patterns:
                 if p.regex.search(line):
                     text = sanitize(line, 300)
@@ -384,12 +467,19 @@ class Recon:
                     where = source      # a port scan's name says nothing about the port: add it
                     if key is None and port[0]:
                         where = f"{source}@{port[0][1]}/{port[0][0]}"
-                    if t.add_finding(where, p.description, text, once):
+                    if t.add_finding(where, p.description, text, once, p.severity, p.confidence):
                         tag = {"high": "HIGH ", "medium": "MED  "}.get(p.severity, "")
                         log("find", t.address, f"{tag}{p.description} ({finding_where(where)}): {text}")
                     if key is not None:
                         self.on_finding(t, p.description, key)
         return check
+
+    def on_lead(self, t: Target, host: str, source: str) -> None:
+        """A tool revealed a hostname (certificate, SMB/LDAP domain info, redirect notice). Each
+        name is acted on once; it starts the web checks and the DNS plugins like a redirect would."""
+        if t.add_lead(host, source):
+            log("info", t.address, f"hostname {host} (from {finding_where(source)})")
+            self.add_vhost(t, host)
 
     def on_finding(self, t: Target, description: str, key) -> None:
         """Launch plugins that declared `triggered_by` this finding, for this service only."""
@@ -597,6 +687,7 @@ class Recon:
             except OSError:
                 pass
         for host in names_from_output(text, domain, kind):
+            t.add_lead(host, source)
             self.add_vhost(t, host)
             if host not in t.vhosts:
                 self._hint_once(f"cap:{t.address}", f"{t.address}: more hostnames in {source}.txt than "
@@ -606,7 +697,7 @@ class Recon:
         """One request per web service; a redirect to a hostname reveals the virtual host name."""
         name = f"{s['proto']}_{s['port']}_redirect-probe"
         scheme = "https" if is_secure(s, svc) else "http"
-        argv = ["curl", "-sk", "-m", "15", "-o", "/dev/null", "-D", "-",
+        argv = ["curl", "-sk", "-m", "15", "-o", compat.NULL_DEVICE, "-D", "-",
                 f"{scheme}://{t.address}:{s['port']}/"]
         res = await self.runner.run(t, name, argv, prio=1, timeout=60)
         t.results.append(res)
@@ -617,6 +708,7 @@ class Recon:
         for m in re.finditer(r"(?im)^location:[ \t]*(\S+)", text):
             host = host_from_location(m.group(1), t.address)
             if host:
+                t.add_lead(host, name)
                 self.add_vhost(t, host)
 
     # ---- plugin execution -------------------------------------------------
@@ -644,6 +736,8 @@ class Recon:
         if domain:
             name += "_dom-" + re.sub(r"[^a-z0-9.-]", "_", domain)
 
+        if name in t.launched:         # one choke point for every path that can start a plugin
+            return
         given = self.opts.plugin_options.get(p.name, {})
         values = {o.name: o.default for o in p.options}
         values.update(given)
@@ -659,6 +753,7 @@ class Recon:
             self._hint_once(f"cred:{p.name}", f"{p.name}: skipped (needs --username and --password-file)")
             return
 
+        t.launched.add(name)
         ctx = {
             "address": t.address, "port": str(port), "proto": proto, "service": svc,
             "scheme": "https" if is_secure(s, svc) else "http",
@@ -765,14 +860,14 @@ class Recon:
         self.targets = targets
         self._t0 = time.monotonic()
         severities = {p.description: p.severity for p in self.cfg.patterns}
+        advice = {p.description: p.advice for p in self.cfg.patterns if p.advice}
         for t in targets:
             t.severities = severities
+            t.advice = advice
         loop = asyncio.get_running_loop()
         main = asyncio.current_task()
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            loop.add_signal_handler(sig, self._on_signal, main)
-        for sig in (signal.SIGQUIT, signal.SIGUSR1):
-            loop.add_signal_handler(sig, self.print_status)
+        handlers = compat.install_signal_handlers(
+            loop, lambda: self._on_signal(main), self.print_status)
         hb = asyncio.create_task(self.heartbeat())
         lv = asyncio.create_task(self.live()) if log.live and not self.opts.dry_run else None
         tsem = asyncio.Semaphore(self.opts.max_targets)
@@ -805,8 +900,7 @@ class Recon:
                 lv.cancel()
             log.status("")
             self.runner.kill_all()
-            for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGQUIT, signal.SIGUSR1):
-                loop.remove_signal_handler(sig)
+            compat.remove_signal_handlers(loop, handlers)
             for t in targets:
                 write_reports(t, cherrytree=self.opts.cherrytree)
             write_index(base, targets)
@@ -862,9 +956,9 @@ class Recon:
                 log.raw("")
                 log.raw(f"  open but not identified: {shown_ports}{more}", "warn")
 
-            if t.vhosts:
+            if t.vhosts or t.leads:
                 log.raw("")
-                log.raw("  virtual hosts: " + ", ".join(sorted(t.vhosts)[:6]), "dim")
+                log.raw("  hostnames: " + ", ".join(sorted(t.vhosts | set(t.leads))[:6]), "dim")
 
             # ---- sensitive findings, most serious first -----------------------
             if t.findings:
@@ -878,10 +972,11 @@ class Recon:
                 if not important:
                     log.raw("  nothing high or medium; informational items are in the report", "dim")
                 dw = min(40, max((len(d) for _s, d, _x in shown), default=0))
-                for s, d, x in shown[:20]:
+                for f in shown[:20]:
+                    s, d, x = f
                     sev = sev_of.get(d, "info")
                     where = finding_where(s)
-                    prefix = f"  {_SEV_LABEL[sev]:<5} {d[:dw]:<{dw}}  {where:<24} "
+                    prefix = f"  {_SEV_LABEL[sev]:<5} {d[:dw]:<{dw}}  {where:<24} {f.confidence[:4]:<4} "
                     room = max(10, width - len(prefix))
                     evidence = x if len(x) <= room else x[: room - 1].rstrip() + "…"
                     log.raw(prefix + evidence, _SEV_STYLE[sev])
@@ -889,6 +984,13 @@ class Recon:
                     log.raw(f"  ... and {len(shown) - 20} more (see the report)", "dim")
                 elif important and by_sev["info"] and not log.verbose:
                     log.raw(f"  + {by_sev['info']} informational item(s) in the report (-v shows them here)", "dim")
+            steps = [(sv, d, a) for sv, d, a, _n in next_steps(t) if sv != "info"]
+            if steps:
+                log.raw("")
+                log.raw("  NEXT STEPS (by hand)", "bold")
+                for sv, d, a in steps[:6]:
+                    line = f"  {ARROW} {d}: {a}"
+                    log.raw(line if len(line) <= width else line[: width - 1] + "…", "dim")
             problems = command_problems(t)
             if problems:
                 log.raw("")

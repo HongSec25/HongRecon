@@ -22,6 +22,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
+from . import compat
+
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 TAG_RE = re.compile(r"^[a-z0-9_-]{1,24}$")
 FIELD_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
@@ -35,6 +37,7 @@ BASE_PLACEHOLDERS = frozenset({
     "loot", "prefix", "name", "product", "version", "threads",
     "host", "hosthdr", "username", "password", "domain",
 })
+CONFIDENCES = ("confirmed", "likely", "possible")
 TOP_KEYS = {"wordlists", "aliases", "port_hints", "patterns", "plugins", "exam", "profiles"}
 
 # conservative defaults for --exam; override under "exam" in the config and check your exam guide
@@ -68,6 +71,8 @@ class Pattern:
     regex: "re.Pattern"
     severity: str = "info"     # high | medium | info - ranks the end-of-scan summary
     once: bool = False         # a state of the service: report once per port, not per line
+    confidence: str = "likely"  # confirmed (tool output proves it) | likely | possible (needs a manual look)
+    advice: str = ""           # what to do next by hand; shown in the reports
 
 
 @dataclass(frozen=True)
@@ -150,11 +155,13 @@ def check_file_safe(path: Path, base: bool = False) -> None:
     # The base config lives in the install directory, whose permissions depend on how
     # Python was installed (e.g. CI runners, umask 000). For a non-root user who owns the
     # file that is acceptable; as root, or for any extra/user config, it is still refused.
-    lenient = base and os.geteuid() != 0 and st.st_uid == os.geteuid()
-    if st.st_mode & stat.S_IWOTH and not lenient:
+    euid = compat.geteuid()
+    lenient = base and euid != 0 and st.st_uid == euid
+    # Windows has no meaningful 'other' permission bits (st_mode reports 0o666 for normal files)
+    if st.st_mode & stat.S_IWOTH and not lenient and not compat.IS_WINDOWS:
         raise ConfigError(f"{path} is world-writable; refusing to load "
                           f"(it controls which programs are executed). chmod o-w it.")
-    if os.geteuid() == 0 and st.st_uid not in (0, _sudo_uid()):
+    if euid == 0 and st.st_uid not in (0, _sudo_uid()):
         raise ConfigError(f"{path} is owned by uid {st.st_uid}, not root/the sudo user; refusing.")
 
 
@@ -323,20 +330,25 @@ def load(path, allow_shell: bool = False, extra_files=()) -> Config:
         where = f"{tag}.patterns[{i}]"
         if not (isinstance(p, dict) and isinstance(p.get("description"), str)
                 and isinstance(p.get("regex"), str)
-                and set(p) <= {"description", "regex", "severity", "once"}
+                and set(p) <= {"description", "regex", "severity", "once", "confidence", "advice"}
+                and isinstance(p.get("advice", ""), str) and len(p.get("advice", "")) <= 400
                 and isinstance(p.get("once", False), bool)):
-            errors.append(f"{where}: needs string 'description' and 'regex' (optional 'severity', 'once')")
+            errors.append(f"{where}: needs string 'description' and 'regex' (optional 'severity', 'once', 'confidence', 'advice')")
             continue
         severity = p.get("severity", "info")
         if severity not in ("high", "medium", "info"):
             errors.append(f"{where}: severity must be high, medium or info")
+            continue
+        confidence = p.get("confidence", "likely")
+        if confidence not in CONFIDENCES:
+            errors.append(f"{where}: confidence must be one of {', '.join(CONFIDENCES)}")
             continue
         if len(p["regex"]) > 300:
             errors.append(f"{where}: regex longer than 300 chars")
             continue
         try:
             patterns.append(Pattern(p["description"], re.compile(p["regex"]), severity,
-                                    p.get("once", False)))
+                                    p.get("once", False), confidence, p.get("advice", "")))
         except re.error as exc:
             errors.append(f"{where}: bad regex ({exc})")
 

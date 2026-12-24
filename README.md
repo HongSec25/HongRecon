@@ -21,12 +21,21 @@ python3 -m hongrecon --check
 pipx install .
 ```
 
-Python 3.9+, standard library only, Linux only.
+Python 3.9+, standard library only.
+
+**Platforms.** Kali/Linux is the supported platform for real scans: the enumeration tools are Linux
+programs and privilege dropping, `prlimit` and the status signals are POSIX features. The package
+also imports and runs on Windows for development: the unit tests, `--version`, `--check`,
+`--list-plugins`, `--dry-run`, `--verify` and report generation work there. A real scan started on
+Windows prints a warning and only works for the tools you have installed; it has not been validated.
 
 ### External tools
 
 Only `nmap` is required. Everything else is optional: a plugin whose program is missing is skipped, and
-`--check` prints one `sudo apt install ...` line for whatever is missing.
+`--check` prints one `sudo apt install ...` line for whatever is missing, then a table of every tool the
+selected plugins use: installed or not, its version line, and which plugins use it. It also
+lists the plugins that need root. `--list-plugins` shows each plugin's description and whether its tool is
+installed.
 
 | Tools | Used for | If missing |
 |---|---|---|
@@ -81,7 +90,17 @@ format is used. `NO_COLOR=1` disables colour.
 
 When the scan ends, the summary lists the open services and a **sensitive findings** table ranked
 `HIGH` / `MED` / `INFO`. Severity is set per pattern (`"severity": "high|medium|info"`) in the config, so you
-can rank your own patterns too.
+can rank your own patterns too. Each pattern also has a `"confidence"` (`confirmed` = the tool's output
+proves it, `likely`, `possible` = look at it by hand), shown next to the finding in the reports.
+
+Hostnames that tools reveal along the way (TLS certificate names, SMB/NTLM/LDAP domain info, nmap's
+"did not follow redirect" notice, redirects) are tracked once each and start the same virtual-host and
+DNS follow-ups as a `--hostname` would. They are listed in the reports.
+
+When a second, independent tool reports the same state (say `smbmap` and `enum4linux-ng` both show a
+null session), it is added to the finding as corroboration (`also_seen_in`) and the confidence rises one
+step. One tool repeating itself never raises it. The reports end each finding kind with a **next step**
+to do by hand (patterns carry an optional `"advice"`); nothing in them is run.
 
 ## Console
 
@@ -115,12 +134,12 @@ History is kept in `~/.config/hongrecon/history` (not when running as root).
 ## Output
 
 ```
-results/index.html  summary.json        overview of all targets
+results/index.html  summary.json  inventory.csv   overview of all targets (severity counts, all-host service inventory)
 results/hongrecon.log
 results/<target>/scans/    raw tool output + nmap XML
-results/<target>/report/   index.html (searchable)  summary.md  summary.json  summary.prev.json
+results/<target>/report/   index.html (searchable)  summary.md  summary.json (schema_version 2)  summary.prev.json
                            findings.txt  manual_commands.md  local.txt  proof.txt  cherrytree.ctd (--cherrytree)
-                           manifest.sha256 (evidence hashes, see --verify)
+                           inventory.csv (service inventory)  manifest.sha256 (evidence hashes, see --verify)
 results/<target>/          commands.log  notes.md  loot/  exploit/
 ```
 
@@ -131,6 +150,8 @@ Obsidian: open the `results/` folder as a vault; everything is plain Markdown.
 
 ```
 hongrecon/            application package
+  compat.py           the platform differences (Windows development host vs Kali)
+  plugindocs.py       generates docs/plugin-catalog.md from the config
   cli.py              arguments, two-stage parse
   config.py           strict config validation + layering
   scanner.py          orchestration
@@ -140,13 +161,14 @@ hongrecon/            application package
   data/plugins.json   shipped plugins
 scripts/              install_kali.sh
 tests/                pytest suite (no root or network needed)
-docs/                 plugins.md, security.md
+docs/                 plugins.md, plugin-catalog.md, security.md
 .github/workflows/    CI
 ```
 
 ## Documentation
 
 - [Plugins and configuration](docs/plugins.md): plugin fields, options, config layers, scheduling
+- [Plugin catalogue](docs/plugin-catalog.md): every shipped plugin and finding pattern (generated)
 - [Security and performance design](docs/security.md)
 - [Changelog](CHANGELOG.md)
 
