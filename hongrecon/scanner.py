@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 from . import compat, fsutil
 from .config import Config, Plugin
-from .manifest import write_manifest
+from .manifest import manifest_digest, write_manifest
 from .models import Target
 from .nmapxml import parse as parse_xml
 from .report import command_problems, next_steps, write_index, write_reports
@@ -1019,6 +1019,9 @@ class Recon:
                     log.raw(f"  ... and {len(problems) - limit} more (see the report, or use -v)", "dim")
             log.raw("")
             log.raw(f"  report  {t.reportdir / 'index.html'}", "dim")
+            digest = manifest_digest(t.dir)
+            if digest:
+                log.raw(f"  evidence manifest sha256  {digest}", "dim")
 
         if partial:
             log.raw("")

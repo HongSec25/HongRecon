@@ -1,0 +1,254 @@
+"""End-to-end behaviour through the real CLI entry point (no tool is ever executed: dry-run,
+refusals, or a patched scan), plus fixtures taken from real runs.
+
+Unit and mocked tests only. They do not replace running HongRecon against real services on Kali."""
+import asyncio
+import json
+import shutil
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+import hongrecon
+from hongrecon.cli import main
+from hongrecon.config import load
+from hongrecon.manifest import manifest_digest, verify, write_manifest
+from hongrecon.models import Target
+from hongrecon.scanner import Recon
+
+CFG = load(Path(hongrecon.__file__).parent / "data" / "plugins.json")
+BY = {p.name: p for p in CFG.plugins}
+
+
+def run(argv, capsys):
+    rc = main(argv)
+    out = capsys.readouterr()
+    return rc, out.out, out.err
+
+
+def recon_for(tmp_path):
+    r = Recon.__new__(Recon)
+    r.cfg = CFG
+    r.opts = SimpleNamespace(triggers=True, vhost_discovery=False, only=[], plugin_options={}, threads=30)
+    r.plugins = list(CFG.plugins)
+    r._hint_logged = set()
+    t = Target("10.0.0.5", tmp_path)
+    t.severities = {p.description: p.severity for p in CFG.patterns}
+    return r, t
+
+
+# ---- fixtures: lines from a real run against an HTB Academy Footprinting host (Samba/NFS/FTP) -----
+REAL = [
+    ("tcp_21_nmap-ftp", ("tcp", 21), "| ftp-anon: Anonymous FTP login allowed (FTP code 230)",
+     "Anonymous FTP login allowed", "high"),
+    ("tcp_2049_nfs-showmount", ("tcp", 2049), "/var/nfs      10.0.0.0/8",
+     "NFS export restricted to a network range", "medium"),
+    ("tcp_2049_nfs-showmount", ("tcp", 2049), "/mnt/nfsshare 10.0.0.0/8",
+     "NFS export restricted to a network range", "medium"),
+    ("tcp_139_enum4linux-ng", ("tcp", 139), "[+] Server allows authentication via username '' and password ''",
+     "SMB null/guest session", "high"),
+    ("tcp_445_enum4linux-ng", ("tcp", 445), "[+] Server allows authentication via username 'zquisvco' and password ''",
+     "SMB null/guest session", "high"),
+]
+
+
+@pytest.mark.parametrize("source, key, line, description, severity", REAL)
+def test_real_output_lines_produce_the_expected_finding(tmp_path, source, key, line, description, severity):
+    recon, t = recon_for(tmp_path)
+    recon.matcher(t, source, key)(line)
+    assert [(f[1], f.severity) for f in t.findings] == [(description, severity)]
+
+
+def test_real_signing_line_is_located_at_the_host(tmp_path):
+    recon, t = recon_for(tmp_path)
+    check = recon.matcher(t, "tcp_full_live1_detail")
+    for line in ("139/tcp open  netbios-ssn Samba smbd 4", "Host script results:",
+                 "| smb2-security-mode:", "|   3:1:1:", "|_    Message signing enabled but not required"):
+        check(line)
+    assert [(f[1], f.port) for f in t.findings] == [("SMB signing disabled / not required", "host")]
+
+
+def test_findings_from_the_real_run_are_one_per_port_and_kind(tmp_path):
+    recon, t = recon_for(tmp_path)
+    for source, key, line, *_ in REAL:
+        recon.matcher(t, source, key)(line)
+        recon.matcher(t, source, key)(line)                       # tools print things twice
+    assert len(t.findings) == 5                                   # 1 ftp + 2 nfs + 2 smb ports
+
+
+# ---- follow-ups --------------------------------------------------------------------------------
+def test_null_session_finding_starts_the_recursive_share_listing(tmp_path):
+    recon, t = recon_for(tmp_path)
+    launched = []
+    recon.spawn = lambda tt, coro: (launched.append(coro.cr_frame.f_locals["p"].name), coro.close())
+    t.services = [{"proto": "tcp", "port": 445, "name": "smb", "service": "smb", "tunnel": "",
+                   "product": "", "version": ""}]
+    recon.on_finding(t, "SMB null/guest session", ("tcp", 445))
+    recon.on_finding(t, "SMB null/guest session", ("tcp", 445))        # same finding again
+    assert launched == ["smbmap-recursive"]
+    p = BY["smbmap-recursive"]
+    assert p.host_wide and p.triggered_by == ("SMB null/guest session",) and "-R" in p.tokens
+
+
+def test_snmp_plugins_use_the_discovered_port():
+    for name in ("onesixtyone", "snmpwalk"):
+        assert "{port}" in BY[name].command and not BY[name].host_wide, name
+    argv = [tok.format_map({"port": "1161", "address": "10.0.0.5", "wl_snmp": "w.txt",
+                            "opt_community": "public"}) for tok in BY["snmpwalk"].tokens]
+    assert argv[-1] == "10.0.0.5:1161"
+    argv = [tok.format_map({"port": "1161", "address": "10.0.0.5", "wl_snmp": "w.txt"}) for tok in BY["onesixtyone"].tokens]
+    assert argv[:3] == ["onesixtyone", "-p", "1161"]
+
+
+# ---- service normalisation edge cases ---------------------------------------------------------------
+@pytest.mark.parametrize("svc, expected", [
+    ({"proto": "tcp", "port": 443, "name": "http", "tunnel": "ssl"}, "https"),
+    ({"proto": "tcp", "port": 8443, "name": "https-alt", "tunnel": "ssl"}, "https"),
+    ({"proto": "tcp", "port": 445, "name": "tcpwrapped", "tunnel": ""}, "smb"),       # port hint
+    ({"proto": "tcp", "port": 31337, "name": "", "tunnel": ""}, "unknown"),
+    ({"proto": "tcp", "port": 636, "name": "ldap", "tunnel": "ssl"}, "ldap"),
+    ({"proto": "udp", "port": 161, "name": "snmp", "tunnel": ""}, "snmp"),
+    ({"proto": "tcp", "port": 8080, "name": "http-proxy", "tunnel": ""}, "http"),
+    ({"proto": "tcp", "port": 593, "name": "http-rpc-epmap", "tunnel": ""}, "http-rpc-epmap"),
+])
+def test_normalize_edge_cases(svc, expected):
+    r = Recon.__new__(Recon)
+    r.cfg = CFG
+    assert r.normalize(svc) == expected
+
+
+def test_http_rpc_epmap_is_not_treated_as_a_web_server():
+    s = {"proto": "tcp", "port": 593, "name": "http-rpc-epmap", "tunnel": "", "product": "", "version": ""}
+    assert not any(Recon.matches(p, s, "http-rpc-epmap") for p in CFG.plugins if "web" in p.tags)
+
+
+# ---- evidence integrity ------------------------------------------------------------------------------
+def make_evidence(tmp_path):
+    t = Target("10.0.0.5", tmp_path)
+    (t.scandir / "a.txt").write_text("evidence", encoding="utf-8")
+    write_manifest(t.dir)
+    return t
+
+
+def test_verify_survives_a_garbled_manifest(tmp_path):
+    t = make_evidence(tmp_path)
+    (t.reportdir / "manifest.sha256").write_bytes(b"\xff\xfe\x00not utf8 \x80\x81")
+    count, problems = verify(t.dir)
+    assert count == 0 and problems and "unreadable" in problems[0]
+
+
+def test_manifest_hash_detects_an_edited_manifest(tmp_path):
+    t = make_evidence(tmp_path)
+    noted = manifest_digest(t.dir)
+    assert verify(t.dir, noted)[1] == []
+    # an attacker edits a file AND rewrites the manifest to match: only the noted hash gives it away
+    (t.scandir / "a.txt").write_text("forged", encoding="utf-8")
+    write_manifest(t.dir)
+    assert verify(t.dir)[1] == []                                     # manifest alone cannot tell
+    assert any("manifest itself" in p for p in verify(t.dir, noted)[1])
+
+
+def test_verify_cli_prints_the_manifest_hash(tmp_path, capsys):
+    t = make_evidence(tmp_path)
+    rc, out, _ = run(["--verify", str(t.dir)], capsys)
+    assert rc == 0 and manifest_digest(t.dir) in out
+    rc, out, err = run(["--verify", str(t.dir), "--manifest-hash", "0" * 64], capsys)
+    assert rc == 1 and "manifest itself" in err
+
+
+def test_manifest_path_traversal_entries_are_rejected(tmp_path):
+    t = make_evidence(tmp_path)
+    m = t.reportdir / "manifest.sha256"
+    m.write_text(m.read_text(encoding="utf-8") + "0" * 64 + "  ../../etc/passwd\n", encoding="utf-8")
+    assert any("escapes" in p for p in verify(t.dir)[1])
+
+
+# ---- error messages ---------------------------------------------------------------------------------
+def test_no_targets_explains_what_to_type(capsys):
+    rc, _out, err = run(["--no-udp"], capsys)
+    assert rc == 2 and "hongrecon 10.10.10.5" in err and "--help" in err
+
+
+def test_help_has_examples(capsys):
+    with pytest.raises(SystemExit):
+        main(["--help"])
+    assert "examples:" in capsys.readouterr().out
+
+
+def test_missing_nmap_stops_the_scan_with_one_clear_message(tmp_path, capsys, monkeypatch):
+    real_which = shutil.which
+    monkeypatch.setattr(shutil, "which", lambda b, *a, **k: None if b == "nmap" else real_which(b, *a, **k))
+    rc, _out, err = run(["127.0.0.1", "-o", str(tmp_path / "r")], capsys)
+    assert rc == 2 and "nmap is not installed" in err and "apt install" in err
+    assert not (tmp_path / "r").exists()                              # nothing was created
+
+
+# ---- scope and exam mode, through the CLI ---------------------------------------------------------------
+def test_public_target_is_refused(tmp_path, capsys):
+    rc, _out, err = run(["8.8.8.8", "--dry-run", "-o", str(tmp_path / "r")], capsys)
+    assert rc == 2 and "target error" in err
+
+
+def test_target_outside_scope_is_refused(tmp_path, capsys):
+    rc, _out, err = run(["192.168.1.9", "--scope", "10.0.0.0/8", "--dry-run", "-o", str(tmp_path / "r")], capsys)
+    assert rc == 2 and "scope" in err.lower()
+    assert not (tmp_path / "r" / "192.168.1.9").exists()
+
+
+def test_excluded_target_is_never_scanned(tmp_path, capsys):
+    rc, _out, err = run(["10.0.0.5", "--exclude", "10.0.0.5", "--dry-run", "-o", str(tmp_path / "r")], capsys)
+    assert rc == 2 and not (tmp_path / "r" / "10.0.0.5").exists()
+
+
+def test_exam_mode_requires_a_scope(tmp_path, capsys):
+    rc, _out, err = run(["10.0.0.5", "--exam", "--dry-run", "-o", str(tmp_path / "r")], capsys)
+    assert rc == 2 and "--scope" in err
+
+
+def test_exam_mode_refuses_banned_tools_and_shell_plugins(tmp_path, capsys):
+    plugdir = tmp_path / "plug"
+    plugdir.mkdir()
+    (plugdir / "x.json").write_text(json.dumps({"plugins": [
+        {"name": "sqli", "services": ["^http$"], "command": "sqlmap -u http://{address}/"}]}), encoding="utf-8")
+    rc, _out, err = run(["10.0.0.5", "--exam", "--scope", "10.0.0.0/8", "--add-plugins-dir", str(plugdir),
+                         "--only", "sqli", "--dry-run", "-o", str(tmp_path / "r")], capsys)
+    assert rc == 2 and "banned" in err and not (tmp_path / "r").exists()
+
+
+def test_exam_mode_runs_the_default_plugin_set(tmp_path, capsys):
+    rc, out, _err = run(["10.0.0.5", "--exam", "--scope", "10.0.0.0/8", "--dry-run", "--force-services",
+                         "tcp/445/microsoft-ds", "-o", str(tmp_path / "r")], capsys)
+    assert rc == 0 and "exam mode" in out
+
+
+def test_shell_plugins_need_the_explicit_flag(tmp_path, capsys):
+    plugdir = tmp_path / "plug"
+    plugdir.mkdir()
+    (plugdir / "x.json").write_text(json.dumps({"plugins": [
+        {"name": "sh", "services": ["^ftp$"], "shell": True, "command": "echo {address} | cat"}]}), encoding="utf-8")
+    rc, _out, err = run(["10.0.0.5", "--add-plugins-dir", str(plugdir), "--dry-run", "-o", str(tmp_path / "r")], capsys)
+    assert rc == 2 and "shell" in err.lower()
+
+
+# ---- an interrupted scan still leaves verifiable evidence ---------------------------------------------------
+def test_interrupted_scan_writes_reports_and_a_verifiable_manifest(tmp_path, capsys, monkeypatch):
+    """Ctrl+C while a target is being scanned: exit 130, partial reports, manifest that verifies."""
+    async def interrupted(self, t):
+        main_task = next(x for x in asyncio.all_tasks()
+                         if getattr(x.get_coro(), "__qualname__", "") == "_amain")
+        (t.scandir / "tcp_quick.txt").write_text("# nmap ...\n22/tcp open ssh\n", encoding="utf-8")
+        self._on_signal(main_task)                                  # what the SIGINT handler does
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(Recon, "scan_target", interrupted)
+    out = tmp_path / "res"
+    rc, _o, _e = run(["10.0.0.5", "--dry-run", "-o", str(out)], capsys)
+    assert rc == 130
+    rep = out / "10.0.0.5" / "report"
+    for name in ("index.html", "summary.json", "summary.md", "inventory.csv", "manifest.sha256"):
+        assert (rep / name).is_file(), name
+    assert (out / "index.html").is_file()
+    count, problems = verify(out / "10.0.0.5")
+    assert problems == [] and count >= 4

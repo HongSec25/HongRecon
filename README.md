@@ -19,7 +19,15 @@ python3 -m hongrecon --check
 
 # ... or install the `hongrecon` command
 pipx install .
+
+# unit tests / development (Kali refuses system-wide pip: use a virtual environment)
+python3 -m venv .venv && . .venv/bin/activate
+pip install -e ".[dev]" && python -m pytest -q
 ```
+
+Run scans from a normal user terminal with `sudo` (tools are then dropped to your user; running from a
+root shell makes every tool run as root and HongRecon warns about it). Inside a venv, `sudo` does not see
+the venv: use `sudo .venv/bin/python -m hongrecon <target>`.
 
 Python 3.9+, standard library only.
 
@@ -76,7 +84,7 @@ sudo python3 -m hongrecon 10.10.10.5 --profile gentle
 
 # exam: refuses banned tools, requires a scope, then check later that nothing was altered
 sudo python3 -m hongrecon 10.10.10.0/24 --exam --scope 10.10.10.0/24
-python3 -m hongrecon --verify results/10.10.10.5
+python3 -m hongrecon --verify results/10.10.10.5 --manifest-hash <sha256 printed at the end of the scan>
 
 # test one plugin without scanning
 python3 -m hongrecon 127.0.0.1 --force-services tcp/80/http --only whatweb --dry-run
@@ -175,8 +183,9 @@ docs/                 plugins.md, plugin-catalog.md, security.md
 ## Development
 
 ```bash
-python3 -m pip install -e ".[dev]"
-python3 -m pytest
+python3 -m venv .venv && . .venv/bin/activate     # Kali blocks system-wide pip (PEP 668)
+pip install -e ".[dev]"
+python -m pytest
 ```
 
 ## License

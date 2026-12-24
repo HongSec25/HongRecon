@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import __version__, compat, fsutil, privs as privmod
 from .config import ConfigError, load as load_config, validate_option_value
-from .manifest import verify as verify_manifest
+from .manifest import manifest_digest, verify as verify_manifest
 from .models import Target
 from .scanner import Recon, validate_nmap_extra
 from .targets import HOST_RE, TargetError, parse_nets, prepare
@@ -142,14 +142,23 @@ def build_pre_parser() -> argparse.ArgumentParser:
     p.add_argument("--allow-shell", action="store_true")
     p.add_argument("--profile")
     p.add_argument("--verify")
+    p.add_argument("--manifest-hash")
     return p
 
 
 def build_parser(cfg) -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="hongrecon", allow_abbrev=False,
+        prog="hongrecon", allow_abbrev=False, formatter_class=argparse.RawDescriptionHelpFormatter,
         description="HongRecon - automated service enumeration. No exploitation by default. "
-                    "Only use against systems you are authorised to test.")
+                    "Only use against systems you are authorised to test.",
+        epilog="examples:\n"
+               "  sudo hongrecon 10.10.10.5                    full scan (root is needed for SYN and UDP scans)\n"
+               "  hongrecon 10.10.10.5 --no-udp --no-full      quick scan as a normal user\n"
+               "  hongrecon 10.10.10.5 --hostname box.htb      also enumerate a virtual host\n"
+               "  hongrecon 10.10.10.5 --dry-run               print the commands, run nothing\n"
+               "  hongrecon --check                            tools, versions and config problems\n"
+               "  hongrecon --verify results/10.10.10.5        check the evidence manifest\n"
+               "  hongrecon                                    interactive console")
     p.add_argument("targets", nargs="*", help="IPv4, hostname or CIDR")
     p.add_argument("-t", "--target-file", help="file with one target per line (# comments ok)")
     p.add_argument("-o", "--output", default="results", help="output directory (default: results)")
@@ -241,6 +250,8 @@ def build_parser(cfg) -> argparse.ArgumentParser:
                    help="exam mode: refuse banned tools/tags and shell plugins, require --scope")
     g.add_argument("--verify", metavar="TARGET_DIR",
                    help="verify a finished run against its evidence manifest, then exit")
+    g.add_argument("--manifest-hash", metavar="SHA256",
+                   help="with --verify: the manifest hash printed at the end of the scan (also checks the manifest itself)")
     g.add_argument("--interactive", "--console", dest="console", action="store_true",
                    help="interactive console (set / search / run / findings); also: run with no arguments")
     g.add_argument("--check", action="store_true", help="validate config + tool availability, then exit")
@@ -313,7 +324,11 @@ async def _amain(args, cfg) -> int:
             print(f"cannot read target file: {exc}", file=sys.stderr)
             return 2
     if not specs:
-        print("no targets given (see --help)", file=sys.stderr)
+        print("no targets given. Examples:\n"
+              "  hongrecon 10.10.10.5                 scan one host\n"
+              "  hongrecon 10.10.10.0/24 --scope 10.10.10.0/24\n"
+              "  hongrecon                            open the interactive console\n"
+              "  hongrecon --help                     every option", file=sys.stderr)
         return 2
     try:
         scope = parse_nets(args.scope, "--scope")
@@ -322,6 +337,12 @@ async def _amain(args, cfg) -> int:
                               scope=scope, exclude=exclude)
     except TargetError as exc:
         print(f"target error:\n{exc}", file=sys.stderr)
+        return 2
+
+    if not args.dry_run and recon.runner.which("nmap") is None:
+        print("error: nmap is not installed, so nothing can be scanned.\n"
+              "  install it:  sudo apt install -y nmap   (or run scripts/install_kali.sh)\n"
+              "  to see what would run without it:  --dry-run", file=sys.stderr)
         return 2
 
     base = Path(args.output).resolve()
@@ -389,12 +410,15 @@ def main(argv=None) -> int:
     # stage 1: find config layers (plugin options depend on them)
     pre, _ = build_pre_parser().parse_known_args(argv)
     if pre.verify:                       # needs no config
-        count, problems = verify_manifest(pre.verify)
+        count, problems = verify_manifest(pre.verify, pre.manifest_hash)
         if problems:
             print("\n".join(problems), file=sys.stderr)
             print(f"VERIFY FAILED: {len(problems)} problem(s)", file=sys.stderr)
             return 1
+        digest = manifest_digest(Path(pre.verify).resolve())
         print(f"OK: {count} file(s) match the evidence manifest")
+        print(f"manifest sha256: {digest}" + ("" if pre.manifest_hash else
+              "  (pass --manifest-hash with the value noted at scan time to also check the manifest itself)"))
         return 0
     try:
         extra = collect_extra_files(pre.add_plugins_dir, privmod.detect().home)

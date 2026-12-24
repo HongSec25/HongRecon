@@ -2,7 +2,7 @@
 
 Generated from `hongrecon/data/plugins.json` by `python -m hongrecon.plugindocs --write`. Do not edit by hand; edit the config and regenerate (a test checks this file is current).
 
-65 plugins, 28 finding patterns.
+66 plugins, 28 finding patterns.
 
 ## Plugins
 
@@ -36,8 +36,8 @@ Generated from `hongrecon/data/plugins.json` by `python -m hongrecon.plugindocs 
 | `nmap-dns` | on | dns | nmap | default, dns, safe | DNS NSID and recursion check. |
 | `dns-zone-transfer` | on | dns (tcp) | dig | default, dns, safe | AXFR against the target. Starts when a hostname is discovered, or with --dns-zone-transfer.domain. |
 | `dnsrecon` | on | dns (tcp) | dnsrecon | dns, safe | Standard DNS enumeration. Starts when a hostname is discovered, or with --dnsrecon.domain. (once per host) |
-| `onesixtyone` | on | snmp (udp) | onesixtyone | default, safe, snmp | Find valid SNMP community strings. (once per host) |
-| `snmpwalk` | on | snmp (udp) | snmpbulkwalk | default, safe, snmp | Walk the SNMP tree with snmpbulkwalk. (once per host) |
+| `onesixtyone` | on | snmp (udp) | onesixtyone | default, safe, snmp | Find valid SNMP community strings. |
+| `snmpwalk` | on | snmp (udp) | snmpbulkwalk | default, safe, snmp | Walk the SNMP tree with snmpbulkwalk. |
 | `ldap` | on | ldaps? | nmap | default, ldap, safe | LDAP root DSE and base search (reveals the domain name). |
 | `ldapsearch-base` | on | ldap | ldapsearch | default, ldap, safe | List LDAP naming contexts anonymously. |
 | `nmap-mysql` | on | mysql | nmap | db, default, safe | MySQL info and empty-password check. |
@@ -61,6 +61,7 @@ Generated from `hongrecon/data/plugins.json` by `python -m hongrecon.plugindocs 
 | `rsync-list` | on | rsync | rsync | default, rsync, safe | List rsync modules. |
 | `nmap-rsync` | on | rsync | nmap | default, rsync, safe | rsync module list via nmap. |
 | `nmap-tftp` | on | tftp (udp) | nmap | default, safe, tftp | TFTP file name enumeration (UDP). (root) |
+| `smbmap-recursive` | on | smb; after: SMB null/guest session | smbmap | default, safe, smb | Recursive share listing (depth 3); starts only after a null/guest session finding. (once per host) |
 | `nmap-smb-ms17-010` | on | smb | nmap | default, safe, smb, vuln | Safe check for MS17-010 (EternalBlue); read-only, does not exploit. |
 | `ftp-anon-list` | on | ftp; after: Anonymous FTP login allowed | curl | default, ftp, safe | List the files an anonymous FTP login can see; starts only after an anonymous-login finding. |
 | `nmap-kerberos` | on | kerberos | manual only | default, kerberos, safe | Kerberos is usually a domain controller: no automatic check, suggests manual user enumeration. |

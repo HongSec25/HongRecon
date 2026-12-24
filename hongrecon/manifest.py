@@ -44,6 +44,16 @@ def _tracked_files(target_dir: Path):
             yield rel, p
 
 
+def manifest_digest(target_dir):
+    """SHA-256 of the manifest file itself, or None. Note it down (or print it into your report):
+    the manifest cannot vouch for itself if someone edits it together with the files it lists."""
+    path = Path(target_dir) / "report" / MANIFEST
+    try:
+        return _sha256(path) if path.is_file() else None
+    except OSError:
+        return None
+
+
 def write_manifest(target_dir) -> Path:
     target_dir = Path(target_dir)
     out = target_dir / "report" / MANIFEST
@@ -55,14 +65,21 @@ def write_manifest(target_dir) -> Path:
     return out
 
 
-def verify(path) -> tuple:
-    """Return (files_checked, problems). Problems are human-readable strings."""
+def verify(path, expected_hash=None) -> tuple:
+    """Return (files_checked, problems). Problems are human-readable strings. With `expected_hash`
+    (the digest noted when the scan finished) the manifest itself is checked too."""
     target_dir = Path(path).resolve()
     manifest = target_dir / "report" / MANIFEST
     if not manifest.is_file():
         return 0, [f"no {MANIFEST} in {target_dir}"]
     problems, listed = [], set()
-    for line in manifest.read_text(encoding="utf-8").splitlines():
+    if expected_hash and manifest_digest(target_dir) != expected_hash.strip().lower():
+        problems.append("the manifest itself does not match the expected hash")
+    try:
+        text = manifest.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return 0, problems + [f"manifest unreadable: {exc}"]
+    for line in text.splitlines():
         if not line or line.startswith("#"):
             continue
         digest, _, rel = line.partition("  ")

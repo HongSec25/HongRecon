@@ -6,6 +6,8 @@ plugins, a service inventory, tool/version checks and CLI polish. New plugins ch
 runs: see the notes at the end for what has and has not been verified.
 
 ### Added
+- `smbmap-recursive` (depth-3 share listing) starts after a null/guest-session finding, the first SMB
+  follow-up driven by another tool's result.
 - **Runs on Windows for development.** The package could not even be imported there (`pwd`,
   `os.geteuid`, `os.killpg`, POSIX-only signals). All platform differences now live in
   `hongrecon/compat.py`. Unit tests, `--check`, `--list-plugins`, `--dry-run`, `--verify` and report
@@ -46,6 +48,12 @@ runs: see the notes at the end for what has and has not been verified.
   every discovery path goes through.
 
 ### Fixed
+- SNMP checks ignored the discovered port: `onesixtyone` now gets `-p {port}` and `snmpwalk` uses
+  `host:port`, so SNMP on a non-standard port is no longer probed on 161.
+- `--verify` crashed on a manifest that was not valid UTF-8. The scan summary now prints the manifest's
+  own SHA-256 and `--verify --manifest-hash` checks it, since a manifest cannot vouch for itself.
+- A missing `nmap` now stops the scan with one clear message instead of 60 "missing" commands. "No
+  targets" and `--help` now show examples. README and `install_kali.sh` explain the venv Kali requires.
 - Found on the first real Kali run (HTB): commands that do not use the port (`enum4linux-ng`, `smbmap`,
   `smbclient-list`, `showmount`, `rpcinfo`, `rpcclient-null`, ...) ran once per port, so `enum4linux-ng`
   ran twice for about five minutes. They now run once per host (`per_port` overrides). New plugin keys

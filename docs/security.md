@@ -20,7 +20,7 @@
 | Disk exhaustion | Per-command stdout cap, a `prlimit` size limit for files tools write themselves, and no command starts below `--min-free-mb` free disk. |
 | Hijacked binaries run as root | Port scans and `root` plugins are refused if the program or its directory is not root-owned or is world-writable. |
 | Password echoed by a tool | Masked inside output files as well, even when split across read chunks. |
-| Tampered evidence | `report/manifest.sha256` hashes every tool-generated file; `--verify <target dir>` reports modified, missing and added files. Your own notes, loot and proof files are excluded. |
+| Tampered evidence | `report/manifest.sha256` hashes every tool-generated file; `--verify <target dir>` reports modified, missing and added files. Your own notes, loot and proof files are excluded. The scan summary prints the manifest's own SHA-256: note it, then `--verify <dir> --manifest-hash <sha256>` also detects someone editing the manifest together with the files (the manifest cannot vouch for itself). |
 | Breaking exam rules by accident | `--exam` refuses banned tools/tags and shell plugins and requires `--scope`. |
 | Authenticated tools run unprompted | They are skipped unless you supply credentials; no plugin brute-forces anything. |
 
