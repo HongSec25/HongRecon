@@ -898,6 +898,7 @@ class Recon:
         log("info", t.address, f"starting (output: {t.dir})")
 
         for h in sorted(set(o.hostnames.get("*", ())) | set(o.hostnames.get(t.address, ()))):
+            t.add_lead(h, "--hostname")
             self.add_vhost(t, h, user=True)       # user-supplied names: registered before services appear
 
         if o.force_services:

@@ -44,13 +44,13 @@ REAL = [
     ("tcp_21_nmap-ftp", ("tcp", 21), "| ftp-anon: Anonymous FTP login allowed (FTP code 230)",
      "Anonymous FTP login allowed", "high"),
     ("tcp_2049_nfs-showmount", ("tcp", 2049), "/var/nfs      10.0.0.0/8",
-     "NFS export restricted to a network range", "medium"),
+     "NFS export restricted to a network range", "info"),
     ("tcp_2049_nfs-showmount", ("tcp", 2049), "/mnt/nfsshare 10.0.0.0/8",
-     "NFS export restricted to a network range", "medium"),
+     "NFS export restricted to a network range", "info"),
     ("tcp_139_enum4linux-ng", ("tcp", 139), "[+] Server allows authentication via username '' and password ''",
-     "SMB null/guest session", "high"),
+     "SMB null/guest session", "medium"),
     ("tcp_445_enum4linux-ng", ("tcp", 445), "[+] Server allows authentication via username 'zquisvco' and password ''",
-     "SMB null/guest session", "high"),
+     "SMB null/guest session", "medium"),
 ]
 
 

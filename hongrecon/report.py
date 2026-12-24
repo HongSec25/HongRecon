@@ -59,6 +59,23 @@ def _fields(t, f) -> dict:
             "also_seen_in": [], "tools": []}
 
 
+_MANUAL_NOTES = {
+    "hydra": "Optional password guessing. Only with written authorization; not for exams that ban brute forcing.",
+    "medusa": "Optional password guessing. Only with written authorization.",
+    "ncrack": "Optional password guessing. Only with written authorization.",
+    "crackmapexec": "Tries an empty username and password only (share listing). Needs authorization.",
+    "netexec": "Tries an empty username and password only (share listing). Needs authorization.",
+    "searchsploit": "Looks up public exploits for this version; read before using anything.",
+    "ipmitool": "Tries an empty login to list users. Needs authorization.",
+}
+
+
+def manual_note(cmd: str) -> str:
+    """Why a suggested command needs care (display only; HongRecon never runs these)."""
+    words = cmd.split()
+    return _MANUAL_NOTES.get(words[0], "") if words else ""
+
+
 def _structured(t) -> list:
     """Findings as dicts, most serious (then most certain) first."""
     rows = [_fields(t, f) for f in t.findings]
@@ -219,10 +236,15 @@ def write_reports(t, cherrytree: bool = False) -> None:
     if silent:
         lines += ["", f"No reply, so open or filtered: {', '.join(silent)}"]
 
-    if t.vhosts:
-        lines += ["", "## Virtual hosts (sent as Host header)", ""] + [f"- {_md(v)}" for v in sorted(t.vhosts)]
+    if t.vhosts or t.leads:
+        tested = ("each was also sent as a Host header to the web services" if t.web_services and t.vhosts
+                  else "no web service was found, so none was tested as a virtual host")
+        lines += ["", f"## Hostnames ({tested})", ""]
+        lines += [f"- {_md(v)}" + (f" (from {_md(t.leads[v])})" if v in t.leads else "")
+                  for v in sorted(t.vhosts | set(t.leads))]
 
-    lines += ["", "## Findings (pattern matches - verify manually)", ""]
+    lines += ["", "## Findings (pattern matches - verify manually)", "",
+              "_Severity ranks what to look at first; it is not a risk score. Confidence says how sure the evidence is._", ""]
     lines += [f"- **{'[' + r['severity'].upper() + '] ' if r['severity'] != 'info' else ''}{_md(r['description'])}**"
               f" ({r['confidence']}; evidence `scans/{_md(r['evidence'])}.txt`"
               + (f"; also seen in {', '.join('`' + _md(x) + '`' for x in r['also_seen_in'])}" if r['also_seen_in'] else "")
@@ -264,7 +286,9 @@ def write_reports(t, cherrytree: bool = False) -> None:
     man = [f"# Suggested manual commands - {t.address}", "",
            "NOT run automatically. Review before use; only against systems you are authorised to test.", ""]
     for plugin, port, cmd in sorted(set(t.manual)):
-        man += [f"## {_md(plugin)} ({port})", "", "```", sanitize(cmd, 1000), "```", ""]
+        note = manual_note(cmd)
+        man += [f"## {_md(plugin)} ({port})", "", "```", sanitize(cmd, 1000), "```", ""] + \
+               ([f"_{_md(note)}_", ""] if note else [])
     if not t.manual:
         man.append("_none_")
     if t.notes:
@@ -358,7 +382,7 @@ def _html_target(t, svcs, now, changes) -> str:
     out = [f"<h1>{_e(t.address)}</h1><p class=\"mut\">Generated {_e(now)} by HongRecon</p>",
            _cards([(len(svcs), "open services", "ok" if svcs else "mut"),
                    (len(t.findings), "findings", "warn" if t.findings else "mut"),
-                   (len(t.vhosts), "virtual hosts", "mut"),
+                   (len(t.vhosts | set(t.leads)), "hostnames", "mut"),
                    (counts["ok"], "commands ok", "ok"),
                    (counts["failed"] + counts["truncated"], "failed / truncated",
                     "bad" if counts["failed"] + counts["truncated"] else "mut"),
@@ -397,7 +421,11 @@ def _html_target(t, svcs, now, changes) -> str:
     if t.vhosts or t.leads:
         items = "".join(f"<li>{_e(v)}" + (f" <span class=\"mut\">(from {_e(t.leads[v])})</span>" if v in t.leads else "")
                         + "</li>" for v in sorted(t.vhosts | set(t.leads)))
-        out.append(f"<h2>Hostnames and virtual hosts</h2><ul>{items}</ul>")
+        tested = (f"Each name was also sent as a Host header to {len(t.web_services)} web service(s)."
+                  if t.web_services and t.vhosts else
+                  "No web service was found, so none of these was tested as a virtual host.")
+        out.append(f"<h2>Hostnames</h2><p class=\"mut\">Names given with --hostname or revealed by a tool. "
+                   f"{_e(tested)}</p><ul>{items}</ul>")
 
     frows = "".join(
         f"<tr><td><span class=\"pill {_SEV_PILL.get(r['severity'], 'mut')}\">{_e(r['severity'])}</span></td>"
@@ -408,7 +436,7 @@ def _html_target(t, svcs, now, changes) -> str:
         for r in _structured(t))
     out.append("<h2 id=\"findings\">Findings</h2><p class=\"mut\">Pattern matches only; verify manually. "
                "Confidence: <b>confirmed</b> = the tool's output proves it, <b>likely</b>, "
-               "<b>possible</b> = needs a manual look.</p>"
+               "<b>possible</b> = needs a manual look. Severity ranks what to look at first; it is not a risk score.</p>"
                "<input data-filter=\"#fnd\" placeholder=\"filter...\">"
                "<table id=\"fnd\"><thead><tr><th>Severity</th><th>Confidence</th><th>Finding</th><th>Line</th>"
                "<th>Evidence</th></tr></thead>"
@@ -445,11 +473,12 @@ def _html_target(t, svcs, now, changes) -> str:
                "<table id=\"cmd\"><thead><tr><th>Scan</th><th>Status</th><th>rc</th><th>Time</th><th>Command</th></tr></thead>"
                f"<tbody>{crow}</tbody></table>")
 
-    mrows = "".join(f"<tr><td>{_e(p)}</td><td>{_e(port)}</td><td><code>{_e(c, 1000)}</code></td></tr>"
+    mrows = "".join(f"<tr><td>{_e(p)}</td><td>{_e(port)}</td><td><code>{_e(c, 1000)}</code></td>"
+                    f"<td class=\"mut\">{_e(manual_note(c))}</td></tr>"
                     for p, port, c in sorted(set(t.manual)))
     out.append("<h2 id=\"manual\">Suggested manual commands</h2><p class=\"mut\">Not executed by HongRecon.</p>"
-               "<table><thead><tr><th>Plugin</th><th>Port</th><th>Command</th></tr></thead>"
-               f"<tbody>{mrows or '<tr><td colspan=3>none</td></tr>'}</tbody></table>")
+               "<table><thead><tr><th>Plugin</th><th>Port</th><th>Command</th><th>Note</th></tr></thead>"
+               f"<tbody>{mrows or '<tr><td colspan=4>none</td></tr>'}</tbody></table>")
     if t.notes:
         out.append("<h2 id=\"notes\">Notes from product and version</h2><p class=\"mut\">Advisory only: confirm "
                    "the version and whether it is exposed, by hand.</p><ul>"

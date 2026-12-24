@@ -81,7 +81,7 @@ Generated from `hongrecon/data/plugins.json` by `python -m hongrecon.plugindocs 
 |---------|----------|------------|-----------|
 | Anonymous FTP login allowed | high | confirmed | Browse and download with ftp/curl (ftp-anon-list shows the files); look for writable directories and credential files. |
 | Script reports VULNERABLE | high | likely | Read the script output, then confirm product, version and CVE by hand before relying on it. |
-| SMB null/guest session | high | confirmed | Enumerate shares and users: smbclient -L, rpcclient, enum4linux-ng (their output is in scans/). |
+| SMB null/guest session | medium | confirmed | Enumerate shares and users: smbclient -L, rpcclient, enum4linux-ng (their output is in scans/). |
 | SMB signing disabled / not required | medium | confirmed | Note for the report; matters only if relaying is in scope and another condition allows it. |
 | SMB share with write access | high | likely | List the share and check what a writable location is used for before touching anything. |
 | robots.txt Disallow entry | info | confirmed | Visit each disallowed path. |
@@ -90,7 +90,7 @@ Generated from `hongrecon/data/plugins.json` by `python -m hongrecon.plugindocs 
 | SMTP open relay | high | likely | Confirm with a manual test message to an address you control. |
 | Risky HTTP methods | medium | likely | Check with curl -X OPTIONS and test whether uploads are really accepted (only where authorised). |
 | NFS export visible | high | confirmed | Mount read-only first (mount -t nfs -o ro,nolock host:/export /mnt/x); check ownership and contents. |
-| NFS export restricted to a network range | medium | confirmed | Check whether your own VPN/lab address falls inside the range before ruling it out. |
+| NFS export restricted to a network range | info | confirmed | Check whether your own VPN/lab address falls inside the range before ruling it out. |
 | SSLv2/SSLv3 or weak protocol enabled | medium | likely | Confirm with sslscan or testssl.sh and include it in the report. |
 | Zone transfer succeeded | high | confirmed | Read the full record list in scans/ and add interesting names with --hostname. |
 | WordPress detected | info | possible | wpscan starts automatically; review plugin and theme versions. |

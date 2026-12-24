@@ -85,3 +85,22 @@ def test_bad_version_notes_are_refused(tmp_path, bad):
 def test_custom_note_is_loaded(tmp_path):
     cfg = _cfg(tmp_path, [{"product": "foo", "version": "^1", "note": "look at foo"}])
     assert len(cfg.version_notes) == 1 and cfg.version_notes[0].version.search("1.2")
+
+
+def test_manual_commands_are_labelled_and_hostnames_are_not_called_virtual_hosts(tmp_path):
+    from hongrecon.report import manual_note
+    assert "written authorization" in manual_note("hydra -L users.txt -P passwords.txt ssh://10.0.0.5")
+    assert "empty" in manual_note("crackmapexec smb 10.0.0.5 -u '' -p '' --shares")
+    assert manual_note("ftp 10.0.0.5 21") == ""
+
+    r, t = recon_for(tmp_path)
+    t.manual.append(("nmap-ssh", "tcp/22", "hydra -L users.txt -P passwords.txt ssh://10.0.0.5"))
+    t.add_lead("inlanefreight.htb", "--hostname")
+    t.vhosts.add("inlanefreight.htb")                 # given by the user; the host has no web service
+    write_reports(t)
+    html = (t.reportdir / "index.html").read_text(encoding="utf-8")
+    assert "none of these was tested as a virtual host" in html and "virtual hosts</div>" not in html
+    assert "Optional password guessing" in html
+    md = (t.reportdir / "manual_commands.md").read_text(encoding="utf-8")
+    assert "written authorization" in md
+    assert "no web service was found" in (t.reportdir / "summary.md").read_text(encoding="utf-8")

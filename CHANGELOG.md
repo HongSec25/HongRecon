@@ -55,6 +55,12 @@ runs: see the notes at the end for what has and has not been verified.
   every discovery path goes through.
 
 ### Fixed
+- The report no longer calls a name given with `--hostname` a "virtual host" when the target has no web service:
+  it lists hostnames with their source and says whether any was tested as a virtual host.
+- Severity: "NFS export restricted to a network range" is `info` (a lead, not a weakness) and "SMB null/guest
+  session" is `medium`. Reports now say severity ranks what to look at first and is not a risk score.
+- Suggested manual commands carry a note: hydra and similar are optional password guessing that needs written
+  authorization; crackmapexec/ipmitool entries only try an empty login. They are still never run.
 - The console summary no longer leaves commands on silent UDP ports out of its "ok" count (it showed 28 while
   the report showed 30).
 - A service nmap cannot identify (custom FTP banner) shows its banner in the services table and is no longer
