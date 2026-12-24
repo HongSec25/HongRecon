@@ -802,7 +802,7 @@
       "tags": ["default", "smb", "safe"],
       "priority": 5,
       "max_target_instances": 1,
-      "command": "smbmap -H {address} -u '' -p '' -R --depth 3",
+      "command": "smbmap -H {address} -u '' -p '' -r --depth 3",
       "timeout": 900
     },
     {

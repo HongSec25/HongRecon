@@ -48,6 +48,8 @@ runs: see the notes at the end for what has and has not been verified.
   every discovery path goes through.
 
 ### Fixed
+- `smbmap-recursive` failed on Kali (smbmap 1.10.7 has no `-R`); it now uses `-r --depth 3`. One nmap
+  vulnerability block (IPMI cipher zero) was reported twice because the `VULNERABLE:` header matched too.
 - UDP discovery missed services that are not in nmap's top-20 UDP ports (IPMI on 623 never appeared).
   A second UDP scan now always covers 53, 69, 123, 137, 161, 500, 623 and 1434 with `--max-retries 3`
   (UDP replies are easily lost on a VPN); it is skipped with `--no-udp`.

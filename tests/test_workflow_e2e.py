@@ -89,7 +89,7 @@ def test_null_session_finding_starts_the_recursive_share_listing(tmp_path):
     recon.on_finding(t, "SMB null/guest session", ("tcp", 445))        # same finding again
     assert launched == ["smbmap-recursive"]
     p = BY["smbmap-recursive"]
-    assert p.host_wide and p.triggered_by == ("SMB null/guest session",) and "-R" in p.tokens
+    assert p.host_wide and p.triggered_by == ("SMB null/guest session",) and "-R" not in p.tokens
 
 
 def test_snmp_plugins_use_the_discovered_port():
@@ -368,3 +368,13 @@ def test_one_nmap_vulnerability_block_is_one_finding(tmp_path):
 def test_vulnerable_pattern(line, hit):
     pat = next(p for p in CFG.patterns if p.description == "Script reports VULNERABLE")
     assert bool(pat.regex.search(line)) is hit
+
+
+def test_smbmap_recursive_uses_flags_that_smbmap_1_10_7_accepts():
+    """Kali's smbmap 1.10.7 rejected '-R' ("unrecognized arguments"); recursion is -r with --depth.
+    Flags checked against `smbmap -h` from a real Kali install."""
+    accepted = {"-H", "-u", "-p", "-r", "--depth", "-P", "-s", "-d", "-L"}
+    tokens = BY["smbmap-recursive"].tokens
+    flags = {t for t in tokens if t.startswith("-") and t != "-"}
+    assert flags <= accepted, flags - accepted
+    assert tokens[:2] == ("smbmap", "-H") and "--depth" in tokens and tokens[tokens.index("--depth") + 1] == "3"
