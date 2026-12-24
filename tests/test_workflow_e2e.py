@@ -420,3 +420,20 @@ def test_finding_text_has_no_nmap_script_decoration(tmp_path):
     recon, t = recon_for(tmp_path)
     recon.matcher(t, "tcp_full_live1_detail", None)("|_    Message signing enabled but not required")
     assert [f[2] for f in t.findings] == ["Message signing enabled but not required"]
+
+
+def test_summary_suggests_vpn_profile_when_common_services_have_no_version(tmp_path, capsys):
+    recon, t = recon_for(tmp_path)
+    recon.runner = SimpleNamespace(missing=set())
+    recon._t0 = 0
+    recon.opts.timing = 4
+    t.services = [{"proto": "tcp", "port": 22, "name": "ssh", "service": "ssh", "tunnel": "",
+                   "product": "", "version": ""}]
+    recon.print_summary([t])
+    assert "--profile vpn" in capsys.readouterr().out
+    t.services[0]["product"] = "OpenSSH"
+    recon.print_summary([t])
+    assert "--profile vpn" not in capsys.readouterr().out
+    t.services[0].update(product="", unrecognized=True)          # a custom service: nmap simply has no match
+    recon.print_summary([t])
+    assert "--profile vpn" not in capsys.readouterr().out

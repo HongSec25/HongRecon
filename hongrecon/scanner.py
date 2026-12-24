@@ -36,6 +36,8 @@ _SEV_ORDER = {"high": 0, "medium": 1, "info": 2}
 _SEV_LABEL = {"high": "HIGH", "medium": "MED", "info": "INFO"}
 _SEV_STYLE = {"high": "high", "medium": "med", "info": "low"}
 _SRC_RE = re.compile(r"^(tcp|udp)_(\d+)_(.+)$")
+_NEEDS_VERSION = {"ssh", "smb", "http", "https", "mysql", "mssql", "smtp", "imap", "pop3", "dns", "ldap",
+                  "rdp", "vnc", "redis", "mongodb", "postgresql"}   # these normally announce a product
 _SCRIPT_RE = re.compile(r"^\|[_ ]?([A-Za-z0-9][\w.-]*):(?:\s|$)")   # top-level nmap script line
 
 
@@ -1033,6 +1035,13 @@ class Recon:
                 if not stopped:
                     log.raw("  if you expected some: is the target still running, and the VPN connected?", "dim")
 
+            blank = [s for s in svcs if s["proto"] == "tcp" and not s["product"] and not s["version"]
+                     and not s.get("unrecognized") and s["name"] not in ("", "unknown", "tcpwrapped")
+                     and self.normalize(s) in _NEEDS_VERSION]
+            if (t.lost or blank) and getattr(self.opts, "timing", 3) >= 4:
+                log.raw("")
+                log.raw("  some open ports gave no version: the target may be dropping probes under load "
+                        "(VPN labs often do). Rerun with --profile vpn", "warn")
             if t.lost:
                 log.raw("")
                 log.raw("  open in discovery but silent in the detail scan: " + ", ".join(sorted(t.lost)), "warn")
