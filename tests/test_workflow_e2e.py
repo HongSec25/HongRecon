@@ -336,3 +336,35 @@ def test_only_onesixtyone_output_can_start_a_community_walk(tmp_path):
     recon.spawn = lambda tt, coro: tasks.append(coro)
     recon.matcher(t, "udp_161_nmap-whatever", ("udp", 161))("10.0.0.5 [evil] Linux")
     assert tasks == []
+
+
+# ---- from the second real run: one IPMI problem was reported twice -----------------------------------------
+IPMI_BLOCK = [
+    "| ipmi-cipher-zero: ",
+    "|   VULNERABLE:",
+    "|   IPMI 2.0 RAKP Cipher Zero Authentication Bypass",
+    "|     State: VULNERABLE",
+    "|     Risk factor: High",
+    "|_    Description: ...",
+]
+
+
+def test_one_nmap_vulnerability_block_is_one_finding(tmp_path):
+    recon, t = recon_for(tmp_path)
+    check = recon.matcher(t, "udp_623_nmap-ipmi", ("udp", 623))
+    for line in IPMI_BLOCK:
+        check(line)
+    assert [(f[1], f[2]) for f in t.findings] == [("Script reports VULNERABLE", "|     State: VULNERABLE")]
+
+
+@pytest.mark.parametrize("line, hit", [
+    ("|   VULNERABLE:", False),                 # the section header
+    ("|   VULNERABLE: ", False),                # header with trailing space
+    ("|     State: VULNERABLE", True),
+    ("|     State: LIKELY VULNERABLE", True),   # existing, deliberate behaviour
+    ("|     State: NOT VULNERABLE", False),
+    ("|_smb-vuln-x: VULNERABLE (patch pending)", True),
+])
+def test_vulnerable_pattern(line, hit):
+    pat = next(p for p in CFG.patterns if p.description == "Script reports VULNERABLE")
+    assert bool(pat.regex.search(line)) is hit

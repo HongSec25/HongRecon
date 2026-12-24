@@ -108,7 +108,7 @@
   },
   "patterns": [
     {"description": "Anonymous FTP login allowed", "confidence": "confirmed", "severity": "high", "once": true, "regex": "Anonymous FTP login allowed", "advice": "Browse and download with ftp/curl (ftp-anon-list shows the files); look for writable directories and credential files."},
-    {"description": "Script reports VULNERABLE", "severity": "high", "regex": "(?<!NOT )\\bVULNERABLE\\b", "advice": "Read the script output, then confirm product, version and CVE by hand before relying on it."},
+    {"description": "Script reports VULNERABLE", "severity": "high", "regex": "(?<!NOT )\\bVULNERABLE\\b(?!:\\s*$)", "advice": "Read the script output, then confirm product, version and CVE by hand before relying on it."},
     {"description": "SMB null/guest session", "confidence": "confirmed", "severity": "high", "once": true, "regex": "(?i)allows sessions using username '', password ''|Server allows authentication via username '[^']*' and password ''|Server allows authentication as guest", "advice": "Enumerate shares and users: smbclient -L, rpcclient, enum4linux-ng (their output is in scans/)."},
     {"description": "SMB signing disabled / not required", "confidence": "confirmed", "severity": "medium", "once": true, "regex": "(?i)message_signing:\\s*disabled|signing enabled but not required", "advice": "Note for the report; matters only if relaying is in scope and another condition allows it."},
     {"description": "SMB share with write access", "confidence": "likely", "severity": "high", "regex": "READ, WRITE", "advice": "List the share and check what a writable location is used for before touching anything."},
